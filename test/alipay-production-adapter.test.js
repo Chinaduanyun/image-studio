@@ -36,6 +36,15 @@ test('production config fails closed without exposing raw errors; raw key bytes 
   const {env,priv,pub,dir}=fixture(t); const c=load(env);
   assert.ok(Object.isFrozen(c)); assert.equal(c.privateKey,rawPrivate); assert.equal(c.alipayPublicKey,rawPublic);
   assert.equal(load({...env,ALIPAY_MODE:'Production'}),null);
+  assert.equal(c.siteOrigin,env.APP_ORIGIN);
+  assert.equal(c.returnUrl,`${env.APP_ORIGIN}/payments/return`);
+  const split = load({...env,ALIPAY_CALLBACK_ORIGIN:'https://old.example.test:5578'});
+  assert.equal(split.siteOrigin,env.APP_ORIGIN);
+  assert.equal(split.returnUrl,'https://old.example.test:5578/payments/return');
+  assert.equal(split.notifyUrl,'https://old.example.test:5578/api/payments/notify');
+  for (const value of ['', 'http://old.test', 'https://old.test/', 'https://user@old.test', 'https://old.test?x']) {
+    assert.equal(load({...env,ALIPAY_CALLBACK_ORIGIN:value}),null);
+  }
   for (const change of [{ALIPAY_APP_ID:'1'},{ALIPAY_SELLER_ID:'208812345678901'},{ALIPAY_KEY_TYPE:'PKCS9'},{ALIPAY_GATEWAY:'https://example.test'},{APP_ORIGIN:'http://example.test'},{APP_ORIGIN:'https://example.test/'},{APP_ORIGIN:'https://user:pass@example.test'},{ALIPAY_PRIVATE_KEY_FILE:'relative'}]) assert.equal(load({...env,...change}),null);
   for (const file of [priv,pub]) {
     const original=fs.readFileSync(file);

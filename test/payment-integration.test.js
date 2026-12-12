@@ -8,7 +8,7 @@ require('node:net').connect = require('node:tls').connect = () => { throw new Er
 global.fetch = () => { throw new Error('Network forbidden'); };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),'production-integration-'));
 process.env.DATA_DIR = dir;
-const config = Object.freeze({ mode:'production', appId:'2021000000000000', sellerId:'2088000000000000', returnUrl:'https://fixture.test/payments/return' });
+const config = Object.freeze({ mode:'production', appId:'2021000000000000', sellerId:'2088000000000000', siteOrigin:'https://fixture.test', returnUrl:'https://old.test/payments/return' });
 const calls = [];
 const client = { binding:Object.freeze({mode:config.mode,appId:config.appId,sellerId:config.sellerId}),
   verify:async () => true,
@@ -21,14 +21,16 @@ require.cache[require.resolve('../lib/payment-runtime')] = {id:require.resolve('
 const store = require('../lib/store');
 const { handlePayments } = require('../routes/payments');
 function response() { return {destroyed:false,writableEnded:false,writeHead(code,headers){this.code=code;this.headers=headers;},end(body){this.body=body;this.writableEnded=true;}}; }
-async function request(method,url,body,authenticated=true) {
+async function request(method,url,body,authenticated=true,origin=config.siteOrigin) {
  const req=Readable.from(body === undefined ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]);
- req.method=method; req.headers={origin:'https://fixture.test',...(authenticated ? {authorization:'Bearer fixture-token'} : {}),'content-type':url.endsWith('notify') ? 'application/x-www-form-urlencoded' : 'application/json'};
+ req.method=method; req.headers={origin,...(authenticated ? {authorization:'Bearer fixture-token'} : {}),'content-type':url.endsWith('notify') ? 'application/x-www-form-urlencoded' : 'application/json'};
  const res=response();await handlePayments(req,res,url);return res;
 }
 test('production HTTP seam uses real durable core: local form, replay, credit once, refund denial, neutral return',async () => {
  try {
   await require('./auth-fixture.cjs').saveFixture({version:2,users:{'owner@example.test':{email:'owner@example.test',active:true,balanceMicros:0,isAdmin:true}},sessions:{'fixture-token':{email:'owner@example.test',expiresAt:'2099-01-01T00:00:00.000Z'}},spendLogs:[]});
+  const rejected=await request('POST','/api/payments',{tier:'small',key:'fixture-intent-00000'},true,'https://old.test');
+  assert.equal(rejected.code,400);
   const created=await request('POST','/api/payments',{tier:'small',key:'fixture-intent-00001'});assert.equal(created.code,200);
   const data=JSON.parse(created.body);assert.match(data.html,/openapi.alipay.com/);assert.equal(data.order.amountFen,1000);assert.equal(data.order.account,undefined);
   const replay=JSON.parse((await request('POST','/api/payments',{tier:'small',key:'fixture-intent-00001'})).body);assert.equal(replay.order.id,data.order.id);
@@ -45,7 +47,7 @@ test('production HTTP seam uses real durable core: local form, replay, credit on
   assert.doesNotMatch(page.body,/支付宝支付|充值真实账户余额|付款确认后充值到账|余额可用于图片生成|付款状态由服务端确认/);
   const beforeReturn=fs.readFileSync(path.join(dir,'app-data.json'),'utf8'),callsBeforeReturn=calls.length;
   const returned=await request('GET','/payments/return',undefined,false);
-  assert.equal(returned.code,303);assert.equal(returned.headers.Location,'/');assert.equal(returned.body,'');
+  assert.equal(returned.code,303);assert.equal(returned.headers.Location,`${config.siteOrigin}/`);assert.equal(returned.body,'');
   assert.equal(calls.length,callsBeforeReturn);assert.equal(fs.readFileSync(path.join(dir,'app-data.json'),'utf8'),beforeReturn);
   assert.equal((await request('GET','/api/payments',undefined,false)).code,401);
   const originalPage=client.page;

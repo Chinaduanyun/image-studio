@@ -18,7 +18,8 @@ async function handlePayments(req, res, pathname) {
   }
   // A browser return is navigation only; never use its fields to credit or settle an order.
   if (req.method === 'GET' && pathname === '/payments/return') {
-    send(res, 303, '', 'text/plain; charset=utf-8', { Location: '/', 'Referrer-Policy': 'no-referrer' }); return;
+    const site = getPaymentRuntime().config?.siteOrigin;
+    send(res, 303, '', 'text/plain; charset=utf-8', { Location: site ? `${site}/` : '/', 'Referrer-Policy': 'no-referrer' }); return;
   }
   const runtime = getPaymentRuntime();
   const { config, service: payments } = runtime;
@@ -70,7 +71,8 @@ async function handlePayments(req, res, pathname) {
     }
     if (req.method !== 'POST') { sendJson(res, 405, { error: { message: '方法不支持。' } }); return; }
     // Same-origin protection in addition to existing HttpOnly/SameSite session cookie.
-    if (req.headers.origin !== new URL(config.returnUrl).origin) throw new Error('Origin rejected');
+    const siteOrigin = config.siteOrigin ?? new URL(config.returnUrl).origin;
+    if (req.headers.origin !== siteOrigin) throw new Error('Origin rejected');
     const body = await readJsonBody(req, 2048);
     if (pathname === '/api/payments') {
       let amount = body.amount;
