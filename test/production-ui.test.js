@@ -180,7 +180,7 @@ test('production page preserves selectable values, progress steps and asset orde
   );
 
   const styles = [...html.matchAll(/<link\b[^>]*\bhref="([^"]+\.css)"[^>]*>/g)].map((match) => match[1]);
-  assert.deepEqual(styles, ['./styles.css', './workspace.css']);
+  assert.deepEqual(styles, ['./styles.css', './workspace.css', './app/studio.css']);
   const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/g)].map((match) => match[1]);
   assert.deepEqual(scripts, [
     './config.example.js', './app/state.js', './app/dom.js', './app/utils.js', './app/zip.js', './app/image-settings.js', './app/pricing.js',

@@ -109,7 +109,7 @@
     const parameterGrid = document.createElement('div'); parameterGrid.className = 'mobile-parameter-grid';
     document.querySelector('.preview-composer-scroll')?.append(promptBox,parameterGrid); promptBox.append(promptActions);
     const field = id => $(id)?.closest('.field');
-    const parameterNodes = [field('aspectRatio'),field('resolution'),$('officialSettings'),field('imageCount')].filter(Boolean);
+    const parameterNodes = [field('aspectRatio'),field('resolution'),field('imageCount')].filter(Boolean);
     const empty = $('editEmptyState');
     const library = document.createElement('button'); library.type = 'button'; library.className = 'mobile-library-choice'; library.textContent = '从作品选择'; library.onclick = () => ns.activateShellView?.('library', {focus:true});
     empty?.querySelector('#editUploadBtn')?.after(library);

@@ -252,6 +252,7 @@
     ns.els.modelNote.textContent = '';
     ns.els.modelNote.classList.add('hidden');
     ns.els.officialSettings.classList.toggle('hidden', !official);
+    if (ns.els.officialSettings.closest?.('#studioPro')) ns.els.officialSettings.closest('#studioPro').hidden = !official;
     ns.els.compressionField.classList.toggle('hidden', !official || !['jpeg', 'webp'].includes(ns.els.outputFormat.value));
     ns.els.compressionValue.textContent = ns.els.outputCompression.value;
     ns.updatePriceEstimate();

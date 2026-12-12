@@ -7,6 +7,7 @@
   <title>Image Studio · 图片生成工作台</title>
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./workspace.css" />
+  <link rel="stylesheet" href="./app/studio.css" />
 </head>
 
 <body class="preview-page">
@@ -106,7 +107,7 @@
 
           <div class="field field-prompt preview-prompt-field">
             <div class="label-row">
-              <label for="prompt">画面描述</label>
+              <label for="prompt">想画什么？</label>
               <span id="promptStats" class="mini-note">0 字</span>
             </div>
             <textarea id="prompt" placeholder="例如：极简科技产品海报，奶油白背景，柔和侧光，细腻材质，杂志级构图。"></textarea>
@@ -179,8 +180,9 @@
             </div>
           </div>
 
+          <details id="studioPro" class="studio-disclosure">
+            <summary>专业参数 <span id="advancedSummary">1:1 · 1k · 1 张</span></summary>
           <div id="advancedSettings" class="advanced-settings preview-advanced-settings">
-            <span id="advancedSummary" class="sr-only">1:1 · 1k · 1 张</span>
             <div class="advanced-grid">
               <div id="officialSettings" class="settings-grid">
                 <div class="field">
@@ -250,6 +252,8 @@
               </div>
             </div>
           </div>
+          </details>
+          <div id="studioTools" class="studio-row"></div>
         </div>
 
         <div class="preview-composer-footer">
@@ -316,6 +320,7 @@
             </div>
             <div>
               <strong>从一段描述开始创作</strong>
+              <p>先写主体与场景，再补充光线、色彩或构图。</p>
             </div>
           </div>
 
