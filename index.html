@@ -253,7 +253,7 @@
             </div>
           </div>
           </details>
-          <div id="studioTools" class="studio-row"></div>
+          <div id="studioTools" class="studio-row"><button class="secondary" type="button" data-studio-open>项目与收藏</button></div>
         </div>
 
         <div class="preview-composer-footer">
@@ -352,7 +352,7 @@
           <span class="preview-eyebrow">Library</span>
           <h1 id="libraryTitle" tabindex="-1">我的作品库</h1>
         </div>
-        <button id="refreshMyLogsBtn" class="secondary" type="button">刷新作品</button>
+        <div class="studio-row"><button type="button" data-studio-open>项目与收藏</button><button id="refreshMyLogsBtn" class="secondary" type="button">刷新作品</button></div>
       </div>
 
       <div class="preview-library-toolbar">
@@ -671,6 +671,21 @@
   <script src="./app/edit-canvas.js"></script>
   <script src="./app/workspace.js"></script>
   <script src="./app/mobile-layout.js"></script>
+  <dialog id="studioDesk" aria-labelledby="studioDeskTitle">
+    <header class="studio-row"><h2 id="studioDeskTitle">项目与收藏</h2><button class="secondary" id="studioClose" type="button">关闭</button></header>
+    <div id="studioNotice" role="status"></div>
+    <section id="studioLibrary">
+      <div class="studio-row" id="projectBar">
+        <select id="projectFilter" aria-label="筛选项目"></select>
+        <button id="newProject" type="button">新建项目</button><button id="renameProject" class="secondary" type="button">重命名</button><button id="removeProject" class="secondary" type="button">移除项目</button>
+        <label><input id="onlyStars" type="checkbox"> 只看收藏</label>
+        <input type="search" id="studioSearch" placeholder="筛选提示词或模型" aria-label="筛选图片">
+      </div>
+      <div id="studioSummary" class="studio-row"></div>
+      <div id="studioGrid"></div>
+    </section>
+  </dialog>
+  <script src="./app/studio.js"></script>
   <script src="./app/main.js"></script>
   <script src="./app/password-ui.js"></script>
   <script src="./app/registration-ui.js"></script>

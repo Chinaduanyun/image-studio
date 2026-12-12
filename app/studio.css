@@ -8,6 +8,25 @@
 .preview-workspace #studioPro { order:3; }
 .preview-workspace #studioTools { order:4; margin-top:14px; }
 #studioTools:empty,.studio-disclosure[hidden] {display:none}
+#studioDesk {box-sizing:border-box;width:min(1100px,96vw);max-width:none;max-height:92dvh;padding:0 24px 24px;border:1px solid #e4e3ee;border-radius:20px;color:#211f37;background:white;overscroll-behavior:contain;}
+#studioDesk::backdrop {background:#18162e80;backdrop-filter:blur(4px);}
+#studioDesk header {position:sticky;top:0;background:white;padding:16px 0;justify-content:space-between;z-index:2;border-bottom:1px solid #ebeaf3;}
+#studioDesk h2 {margin:0;font-size:21px;}
+#studioNotice:not(:empty) {padding:12px;background:#fff5de;color:#774509;border-radius:10px;overflow-wrap:anywhere;}
+#projectBar,#studioSummary {margin:16px 0;}
+#projectBar label {display:flex;gap:5px;align-items:center;margin:0;}
+#projectBar input[type=checkbox] {min-height:0;width:16px;height:16px;accent-color:#5145c4;}
+#studioSearch {flex:1 1 160px;}
+#studioSummary {color:#66647b;font-size:13px;}
+#studioGrid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(226px,100%),1fr));gap:20px;}
+#studioGrid article {min-width:0;padding:10px;border:1px solid #e7e6ef;border-radius:16px;}
+#studioGrid img {width:100%;aspect-ratio:4/3;display:block;object-fit:contain;background:#f5f5fa;border-radius:10px;}
+#studioGrid p {margin:10px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;}
+#studioGrid select {flex:1;}
+#studioGrid [aria-pressed=true] {color:#905016;background:#fff4df;}
+#studioDesk button {white-space:normal;}
+#studioDesk select {text-overflow:ellipsis;}
+@media(max-width:600px){#studioDesk {padding:0 14px 16px;} #studioGrid {gap:12px;} #studioDesk input:not([type=checkbox]),#studioDesk textarea {font-size:16px;}}
 .studio-disclosure {border-block:1px solid #e7e6ef;padding:12px 0;}
 .studio-disclosure > summary {cursor:pointer;font-size:14px;font-weight:650;color:#302c49;line-height:1.6;}
 #advancedSummary {display:block;color:#716b83;font-weight:400;font-size:12px;overflow-wrap:anywhere;}

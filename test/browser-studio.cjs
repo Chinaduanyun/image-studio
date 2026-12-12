@@ -15,7 +15,7 @@ async function verify(browser,width,height){
   const works=['red','blue','green'].map(color=>({id:color,taskId:color,kind:'task',type:'generation',status:'completed',prompt:`画面 ${color}`,model:'gpt-image-2',imageUrls:[`/api/stored-images/${color}.png`],referenceImageCount:0,settings:{size:'1:1',n:1,resolution:'1k'},billing:{settled:true,actualCostMicros:100000}}));
   let address='https://studio.example.invalid';
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('dialog',d=>d.accept());
+  page.on('dialog',d=>d.type()==='prompt'?d.accept('春日企划'):d.accept());
   await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
     if(url.origin!==origin) return route.abort();
@@ -44,6 +44,19 @@ async function verify(browser,width,height){
   await page.evaluate(()=>{ ImageGen.els.model.value='gpt-image-2.6-flare';ImageGen.updateModelUi(); });
   await page.click('#studioPro summary');assert.ok(await page.isVisible('#quality'));
   await page.evaluate(()=>{ImageGen.els.model.value='gpt-image-2';ImageGen.updateModelUi();});
+  const openLibrary=async()=>{await page.click('#studioTools [data-studio-open]');await page.waitForSelector('#studioGrid article');};
+  await openLibrary();await page.click('#newProject');
+  await page.waitForFunction(()=>document.querySelector('#projectFilter').options.length===3);
+  const project=await page.locator('#projectFilter option').nth(2).getAttribute('value');
+  await page.locator('#studioGrid select').first().selectOption(project);
+  await page.waitForFunction(()=>Object.values(ImageGen.studio.state.meta.tags).some(t=>t.project));
+  await page.locator('#studioGrid button').first().click();await page.waitForSelector('#studioGrid [aria-pressed=true]');
+  await page.selectOption('#projectFilter','');assert.equal(await page.locator('#studioGrid article').count(),2);
+  await page.selectOption('#projectFilter',project);assert.equal(await page.locator('#studioGrid article').count(),1);
+  await page.reload();await page.waitForFunction(()=>!ImageGen.els.runBtn.disabled);await openLibrary();
+  await page.check('#onlyStars');assert.equal(await page.locator('#studioGrid article').count(),1);
+  assert.equal(await page.locator('#studioGrid select').first().inputValue(),project);
+  await page.uncheck('#onlyStars');await shot('projects');await fits();
   assert.deepEqual(posts,['/api/auth/login']);assert.deepEqual(errors,[]);
   await page.close();console.log('PASS',width,height);
 }
