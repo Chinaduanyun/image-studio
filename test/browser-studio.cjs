@@ -35,6 +35,11 @@ async function verify(browser,width,height){
     if(p==='/api/me/tasks')return reply({tasks,activeCount:inFlight,limit});
     if(p==='/api/api-market/v1/images/generations'){
       const key=req.headers()['idempotency-key'],payload=req.postDataJSON();
+      if(payload.prompt==='画面 red'){
+        assert.equal(payload.image_urls.length,1);
+        works[1].clientRequestId=key;
+        const task={...works[1],children:[{index:0,status:'completed'}],active:false};tasks.push(task);return reply(task);
+      }
       requests.push({key,payload});peak=Math.max(peak,++inFlight);
       await new Promise(resolve=>setTimeout(resolve,200));inFlight--;
       if(payload.prompt==='未知')return route.abort();
@@ -76,12 +81,10 @@ async function verify(browser,width,height){
   await page.locator('#studioGrid article').first().getByText('从此图继续').click();
   await page.waitForSelector('#studioDesk',{state:'hidden'});
   assert.equal(await page.inputValue('#prompt'),'画面 red');
-  const parent=await page.evaluate(async()=>{
-    const ns=ImageGen,link=ns.studio.lineage(ns.getSettings(),'composer');
-    await ns.studio.bindLineage('mock-child',link);return link;
-  });
-  assert.equal(parent.project,project);assert.equal(JSON.parse(parent.parent)[0],'red');
-  works[1].clientRequestId='mock-child';await openLibrary();
+  await page.click('#runBtn');
+  await page.waitForFunction(()=>!ImageGen.state.isBusy && ImageGen.state.result?.taskId==='blue');
+  await openLibrary();
+  assert.equal(await page.locator('#studioGrid select').nth(1).inputValue(),project);
   await page.locator('.studio-versions summary').nth(1).click();
   await page.getByText(/上一个版本/).click();
   assert.ok(await page.locator('.studio-versions').first().evaluate(el=>el.open));
@@ -96,7 +99,7 @@ async function verify(browser,width,height){
   await shot('compare');await page.keyboard.press('Escape');await page.waitForSelector('.sc-dialog',{state:'detached'});
   const download=page.waitForEvent('download');await page.getByText('打包筛选结果').click();
   assert.match((await download).suggestedFilename(),/\.zip$/);assert.match(await page.textContent('#studioSummary'),/0\.300/);
-  await page.click('#studioClose');assert.deepEqual(posts,['/api/auth/login']);
+  await page.click('#studioClose');assert.deepEqual(posts,['/api/auth/login','/api/api-market/v1/images/generations']);
   await page.click('#planOpen');await page.fill('#planText','一号\n二号');
   await page.selectOption('#planProject',project);
   await page.setInputFiles('#planFiles',{name:'ref.png',mimeType:'image/png',buffer:await pixel('blue')});
@@ -114,7 +117,7 @@ async function verify(browser,width,height){
   assert.equal(requests.length,6);assert.equal(new Set(requests.map(r=>r.key)).size,6);
   assert.equal(requests.filter(r=>r.payload.prompt==='未知').length,1);assert.doesNotMatch(confirmations.at(-1),/一号|二号|未知/);
   await page.click('#planClose');assert.equal(await page.inputValue('#prompt'),'画面 red');
-  await page.reload();await page.waitForFunction(()=>!ImageGen.els.runBtn.disabled);await page.click('#planOpen');
+  await page.reload();await page.waitForFunction(()=>!!ImageGen.state.session?.user && !ImageGen.state.authRestoring);await page.click('#planOpen');
   await page.waitForFunction(()=>document.querySelectorAll('#planItems article').length===6);
   assert.equal(requests.length,6);assert.equal(await page.locator('#planStart').isDisabled(),true);
   limit=1;peak=0;
@@ -129,6 +132,11 @@ async function verify(browser,width,height){
   assert.equal(requests[6].payload.image_inputs.length,1);assert.equal(requests[6].payload.acceptedPricingVersion,'mock-fixed');
   await page.click('#planStart');await page.waitForFunction(()=>document.querySelector('#planTotals').textContent.includes('待发 ¥0.00') && document.querySelector('#planTotals').textContent.includes('处理中 0'));
   assert.equal(requests.length,8);assert.equal(peak,1);assert.doesNotMatch(confirmations.at(-1),/官方甲/);
+  await page.fill('#planText','不可发送');await page.click('#planAdd');
+  await page.waitForFunction(()=>!document.querySelector('#planStart').disabled);
+  await page.evaluate(()=>localStorage.setItem('imageGenToken','other-fixture'));
+  await page.click('#planStart');await page.getByText(/登录已在其他标签页变更/).waitFor();assert.equal(requests.length,8);
+  await page.evaluate(()=>localStorage.setItem('imageGenToken','fixture'));
   await page.click('#planClose');
   const other=await page.evaluate(async()=>{
     const ns=ImageGen,old=ns.state.session.user.email;

@@ -8,6 +8,10 @@
   let session=null;
   const valid=s=>session===s && current(s.c) && s.token===ns.state.session?.token;
   const active=s=>valid(s) && !s.fault;
+  function sameLogin(s) {
+    const stored=ns.getStoredSession();
+    return active(s) && stored.email===s.c.email && stored.token===s.token;
+  }
   function fail(s,error) {
     if(!valid(s))return;
     s.fault=true;s.queue?.pause();
@@ -54,13 +58,13 @@
     if(files.length>16 || files.some(f=>!/^image\/(png|jpeg|webp)$/.test(f.type)||!f.size||f.size>(direct?10:5)*mb) || files.reduce((a,f)=>a+f.size,0)>(direct?100:18)*mb)throw new Error('参考图超限或格式不支持，请按创作区限制选择。');
     const refs=[];
     for(const file of files) {
-      if(!active(s))return;
+      if(!sameLogin(s))throw new Error('登录状态已变化，未加入计划。');
       refs.push(direct ? (await ns.uploadDirectInput(file)).token : await ns.referenceFileToDataUrl(file));
     }
     if(refs.length)settings[direct?'image_inputs':'image_urls']=refs;
     const items=[];
     for(const prompt of prompts) {
-      if(!active(s))return;
+      if(!sameLogin(s))throw new Error('登录状态已变化，未加入计划。');
       const payload={...settings,prompt};
       const quote=direct ? await ns.quoteImage26(payload) : ns.estimatePrice(payload);
       if((!direct && !quote.ok) || quote.isMaximum || !Number.isSafeInteger(quote.totalMicros) || quote.totalMicros<=0)throw new Error('无法确认价格，请检查参数。');
@@ -121,7 +125,7 @@
     s.saved.catch(error=>fail(s,error));draw(s);
   }
   async function feed(s) {
-    if(!active(s))throw new Error('账号已切换。');
+    if(!sameLogin(s))throw new Error('登录已在其他标签页变更，请刷新后核对。');
     const r=await ns.requestJson('/api/me/tasks',{signal:AbortSignal.timeout(20000)});
     const data=r.json;
     if(!active(s)||!r.ok||!Array.isArray(data?.tasks)||!Number.isSafeInteger(data.limit)||data.limit<1||!Number.isSafeInteger(data.activeCount)||data.activeCount<0)throw new Error('无法确认任务容量。');
@@ -143,7 +147,9 @@
         s.queue.pause();return result('failed','暂停或任务容量不足，未发送。');
       }
       await studio.bindLineage(item.id,{project:item.project});
-      if(!active(s) || s.queue.snapshot().paused || !dialog.open || ns.state.isBusy)return result('failed','提交前已暂停，未发送。');
+      if(!sameLogin(s) || s.queue.snapshot().paused || !dialog.open || ns.state.isBusy){
+        s.queue.pause();return result('failed','提交前已暂停或账号变化，未发送。');
+      }
       if(item.payload.model==='gpt-image-2' ? item.payload.planBudgetMicros!==item.costMicros :
           !ns.isImage26(item.payload.model) || item.payload.acceptedPriceMicros!==item.costMicros) {
         s.queue.pause();return result('failed','报价信息不一致，未提交。');
@@ -192,7 +198,7 @@
     if(snap.pendingMicros>ns.state.session.user.balanceMicros)throw new Error('余额不足，请减少待发项目。');
     const detail=pending.map((item,i)=>`${i+1}. ${money(item.costMicros)} · ${item.payload.n} 张 · ${item.payload.prompt.slice(0,40)}`).join('\n');
     if(!confirm(`仅提交待发 ${pending.length} 项，待发总预算 ${money(snap.pendingMicros)}。生成将扣费，规格尽力满足。暂停不会取消已发任务。\n${detail}\n确认按计划中列出的逐项参数和预算执行？`))return;
-    if(!active(s)||!s.queue.start(snap.revision,snap.pendingMicros,data.limit-data.activeCount))throw new Error('计划已变化，请重新确认。');
+    if(!sameLogin(s)||!s.queue.start(snap.revision,snap.pendingMicros,data.limit-data.activeCount))throw new Error('计划已变化，请重新确认。');
     message('按顺序发送。结果未知时自动暂停，不会重发。');
   }
   async function open() {
