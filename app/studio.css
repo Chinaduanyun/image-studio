@@ -8,10 +8,21 @@
 .preview-workspace #studioPro { order:3; }
 .preview-workspace #studioTools { order:4; margin-top:14px; }
 #studioTools:empty,.studio-disclosure[hidden] {display:none}
-#studioDesk {box-sizing:border-box;width:min(1100px,96vw);max-width:none;max-height:92dvh;padding:0 24px 24px;border:1px solid #e4e3ee;border-radius:20px;color:#211f37;background:white;overscroll-behavior:contain;}
-#studioDesk::backdrop {background:#18162e80;backdrop-filter:blur(4px);}
-#studioDesk header {position:sticky;top:0;background:white;padding:16px 0;justify-content:space-between;z-index:2;border-bottom:1px solid #ebeaf3;}
-#studioDesk h2 {margin:0;font-size:21px;}
+#planDesk,#studioDesk {box-sizing:border-box;width:min(1100px,96vw);max-width:none;max-height:92dvh;padding:0 24px 24px;border:1px solid #e4e3ee;border-radius:20px;color:#211f37;background:white;overscroll-behavior:contain;}
+#planDesk::backdrop,#studioDesk::backdrop {background:#18162e80;backdrop-filter:blur(4px);}
+#planDesk header,#studioDesk header {position:sticky;top:0;background:white;padding:16px 0;justify-content:space-between;z-index:2;border-bottom:1px solid #ebeaf3;}
+#planDesk h2,#studioDesk h2 {margin:0;font-size:21px;}
+#planDesk {width:min(800px,96vw);font-size:14px;line-height:1.55;}
+#planDesk fieldset {padding:0;margin:12px 0;border:0;min-width:0;}
+#planDesk :is(textarea,input,select) {box-sizing:border-box;max-width:100%;font-size:16px;}
+#planDesk :is(label,select) {display:block;font-size:14px;}
+#planDesk textarea {width:100%;min-height:100px;}
+#planOptions {margin:12px 0;}
+#planItems article {padding:14px 0;border-block-start:1px solid #edeaf5;overflow-wrap:anywhere;}
+#planItems article p {margin:4px 0 8px;}
+#planMessage {color:#645896;margin:14px 0;overflow-wrap:anywhere;}
+#planDesk footer {position:sticky;bottom:0;background:white;border-top:1px solid #dedce9;padding:14px 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;}
+#planTotals {font-variant-numeric:tabular-nums;color:#453aa2;}
 #studioNotice:not(:empty) {padding:12px;background:#fff5de;color:#774509;border-radius:10px;overflow-wrap:anywhere;}
 #projectBar,#studioSummary {margin:16px 0;}
 #projectBar label {display:flex;gap:5px;align-items:center;margin:0;}

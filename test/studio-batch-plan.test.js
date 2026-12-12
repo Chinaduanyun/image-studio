@@ -11,6 +11,24 @@ function confirm(q) {
   return q.start(revision, pendingMicros);
 }
 
+test('reloaded intent becomes unknown, manual retry preserves history across reload',async()=>{
+  const calls=[];
+  const submit=async item=>{calls.push(item.id);return {status:'success'};};
+  const q=create({submit,restored:[{id:'a',costMicros:10,status:'running'},{id:'b',costMicros:7,status:'failed'},{id:'c',costMicros:4,status:'queued'}]});
+  assert.equal(q.snapshot().paused,true);assert.equal(q.snapshot().pendingMicros,4);
+  assert.equal(q.snapshot().items[0].status,'unknown');assert.equal(q.retry('a','x'),false);
+  assert.equal(q.retry('b','new'),true);
+  const next=create({submit,restored:q.snapshot().items});
+  assert.equal(next.retry('b','other'),false);assert.deepEqual(calls,[]);
+  assert.equal(confirm(next),true);await flush();assert.deepEqual(calls,['c','new']);
+  assert.throws(()=>create({submit,restored:[{id:'x',status:'invalid',costMicros:1}]}));
+});
+
+test('reorder never shifts sent items when queued slots are separated',()=>{
+  const q=create({submit:async()=>({status:'success'}),restored:['queued','success','queued'].map((status,i)=>({id:String(i),status,costMicros:1}))});
+  assert.equal(q.move('0',2),true);assert.deepEqual(q.snapshot().items.map(i=>i.id),['2','1','0']);
+});
+
 function controlled(limit) {
   const calls = [];
   const q = create({ limit, submit: item => new Promise(resolve => {

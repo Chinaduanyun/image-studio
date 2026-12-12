@@ -11,21 +11,37 @@ const pixel = color => require('sharp')({create:{width:80,height:60,channels:3,b
 async function verify(browser,width,height){
   const page=await browser.newPage({viewport:{width,height},serviceWorkers:'block',hasTouch:width<800});
   page.setDefaultTimeout(5000);
-  const errors=[],posts=[], tasks=[];
+  const errors=[],posts=[], tasks=[], requests=[],confirmations=[];
+  let approve=false, inFlight=0, peak=0, limit=3;
   const works=['red','blue','green'].map(color=>({id:color,taskId:color,kind:'task',type:'generation',status:'completed',prompt:`画面 ${color}`,model:'gpt-image-2',imageUrls:[`/api/stored-images/${color}.png`],referenceImageCount:0,settings:{size:'1:1',n:1,resolution:'1k'},billing:{settled:true,actualCostMicros:100000}}));
   let address='https://studio.example.invalid';
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('dialog',d=>d.type()==='prompt'?d.accept('春日企划'):d.accept());
+  page.on('dialog',d=>{
+    if(d.type()==='prompt')return d.accept('春日企划');
+    if(d.message().includes('待发总预算')){confirmations.push(d.message());if(!approve)return d.dismiss();}
+    return d.accept();
+  });
   await page.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
     if(url.origin!==origin) return route.abort();
     if(req.method()==='POST') posts.push(p);
     const file=getStaticPath(p); if(file)return route.fulfill({path:file});
     const reply=json=>route.fulfill({json});
-    if(p==='/api/public-config')return reply({...config.value,appOrigin:address});
+    if(p==='/api/public-config')return reply({...config.value,appOrigin:address,officialImages:{ready:true,models:[{id:'gpt-image-2.6-flare',features:{generation:{ready:true},edit:{ready:true}}}]}});
+    if(p==='/api/image-inputs')return reply({input:{token:'upload_'+'a'.repeat(48),size:100,width:80,height:60}});
+    if(p==='/api/image-quotes')return reply({mode:'fixed',isFixedPrice:true,totalMicros:420000,pricingVersion:'mock-fixed'});
     if(p==='/api/auth/login')return reply({user,token:'fixture'});
     if(p==='/api/me')return reply({user});
-    if(p==='/api/me/tasks')return reply({tasks,activeCount:0,limit:3});
+    if(p==='/api/me/tasks')return reply({tasks,activeCount:inFlight,limit});
+    if(p==='/api/api-market/v1/images/generations'){
+      const key=req.headers()['idempotency-key'],payload=req.postDataJSON();
+      requests.push({key,payload});peak=Math.max(peak,++inFlight);
+      await new Promise(resolve=>setTimeout(resolve,200));inFlight--;
+      if(payload.prompt==='未知')return route.abort();
+      if(payload.prompt==='拒绝' && requests.filter(r=>r.payload.prompt==='拒绝').length===1)return route.fulfill({status:400,json:{error:{message:'明确拒绝'}}});
+      const task={...works[0],id:key,taskId:key,clientRequestId:key,children:[{index:0,status:'completed'}],active:false,prompt:payload.prompt};
+      tasks.push(task);return reply(task);
+    }
     if(p==='/api/me/logs')return reply({logs:works,page:{total:works.length,hasMore:false}});
     if(p.startsWith('/api/stored-images/'))return route.fulfill({contentType:'image/png',body:await pixel(path.basename(p,'.png'))});
     errors.push(p);return route.fulfill({status:404});
@@ -78,7 +94,49 @@ async function verify(browser,width,height){
   const transforms=await page.locator('.sc-media').evaluateAll(els=>els.map(e=>e.style.transform));
   assert.equal(transforms[0],transforms[1]);assert.match(transforms[0],/scale\(1.25\)/);assert.doesNotMatch(transforms[0],/translate\(0px, 0px\)/);
   await shot('compare');await page.keyboard.press('Escape');await page.waitForSelector('.sc-dialog',{state:'detached'});
-  assert.deepEqual(posts,['/api/auth/login']);assert.deepEqual(errors,[]);
+  const download=page.waitForEvent('download');await page.getByText('打包筛选结果').click();
+  assert.match((await download).suggestedFilename(),/\.zip$/);assert.match(await page.textContent('#studioSummary'),/0\.300/);
+  await page.click('#studioClose');assert.deepEqual(posts,['/api/auth/login']);
+  await page.click('#planOpen');await page.fill('#planText','一号\n二号');
+  await page.selectOption('#planProject',project);
+  await page.setInputFiles('#planFiles',{name:'ref.png',mimeType:'image/png',buffer:await pixel('blue')});
+  await page.click('#planAdd');await page.waitForFunction(()=>document.querySelectorAll('#planItems article').length===2);
+  await page.fill('#planText','未知\n拒绝\n第五');await page.selectOption('#planRatio','3:2');await page.click('#planAdd');
+  await page.waitForFunction(()=>document.querySelectorAll('#planItems article').length===5);
+  await page.locator('#planItems article').nth(1).getByText('上移').click();
+  await page.click('#planStart');await page.waitForFunction(()=>!document.querySelector('#planStart').disabled);assert.equal(requests.length,0);assert.match(confirmations[0],/二号[\s\S]*一号[\s\S]*未知/);
+  await fits();await shot('plan');approve=true;await page.click('#planStart');
+  await page.waitForFunction(()=>document.querySelector('#planItems').textContent.includes('结果待核查') && document.querySelector('#planTotals').textContent.includes('处理中 0'));
+  assert.equal(peak,2);assert.equal(requests.length,4);assert.equal(requests[0].payload.prompt,'二号');
+  assert.equal(requests[0].payload.image_urls.length,1);assert.equal(requests[2].payload.size,'3:2');
+  await page.getByText('新建重试项').click();await page.click('#planStart');
+  await page.waitForFunction(()=>document.querySelector('#planTotals').textContent.includes('处理中 0') && document.querySelector('#planTotals').textContent.includes('待发 ¥0.00'));
+  assert.equal(requests.length,6);assert.equal(new Set(requests.map(r=>r.key)).size,6);
+  assert.equal(requests.filter(r=>r.payload.prompt==='未知').length,1);assert.doesNotMatch(confirmations.at(-1),/一号|二号|未知/);
+  await page.click('#planClose');assert.equal(await page.inputValue('#prompt'),'画面 red');
+  await page.reload();await page.waitForFunction(()=>!ImageGen.els.runBtn.disabled);await page.click('#planOpen');
+  await page.waitForFunction(()=>document.querySelectorAll('#planItems article').length===6);
+  assert.equal(requests.length,6);assert.equal(await page.locator('#planStart').isDisabled(),true);
+  limit=1;peak=0;
+  await page.selectOption('#planModel','gpt-image-2.6-flare');
+  await page.setInputFiles('#planFiles',{name:'official.png',mimeType:'image/png',buffer:await pixel('red')});
+  await page.fill('#planText','官方甲\n官方乙');await page.click('#planAdd');
+  await page.waitForFunction(()=>document.querySelector('#planTotals').textContent.includes('¥0.84'));
+  const dispatched=page.waitForRequest(r=>r.url().endsWith('/images/generations'));
+  await page.click('#planStart');await dispatched;await page.click('#planPause');
+  await page.waitForFunction(()=>document.querySelector('#planTotals').textContent.includes('处理中 0'));
+  assert.equal(requests.length,7);assert.equal(requests[6].payload.acceptedPriceMicros,420000);
+  assert.equal(requests[6].payload.image_inputs.length,1);assert.equal(requests[6].payload.acceptedPricingVersion,'mock-fixed');
+  await page.click('#planStart');await page.waitForFunction(()=>document.querySelector('#planTotals').textContent.includes('待发 ¥0.00') && document.querySelector('#planTotals').textContent.includes('处理中 0'));
+  assert.equal(requests.length,8);assert.equal(peak,1);assert.doesNotMatch(confirmations.at(-1),/官方甲/);
+  await page.click('#planClose');
+  const other=await page.evaluate(async()=>{
+    const ns=ImageGen,old=ns.state.session.user.email;
+    ns.state.session.user.email='other@example.invalid';
+    const c=ns.studio.context(), library=await ns.studio.store(c,'library'),plan=await ns.studio.store(c,'plan');
+    ns.state.session.user.email=old;return [library.projects.length,Object.keys(library.tags).length,plan.items?.length||0];
+  });
+  assert.deepEqual(other,[0,0,0]);assert.deepEqual(errors,[]);
   await page.close();console.log('PASS',width,height);
 }
 (async()=>{const browser=await chromium.launch({headless:true,executablePath:process.env.QA_BROWSER_EXECUTABLE});try{for(const size of [[1440,900],[390,844]])await verify(browser,...size);}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

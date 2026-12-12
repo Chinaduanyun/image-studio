@@ -154,6 +154,20 @@ test('feed groups batches, conservatively retains unsettled and hidden unknown, 
   });
 });
 
+test('optional quick plan quote mismatch is rejected before debit or dispatch',async()=>{
+  await withDataDir(async()=>{
+    seedStore(); let calls=0;
+    const restore=installHttpsMock(({callback})=>{calls++;callback(upstreamResponse({body:{task_id:'unexpected'}}));});
+    try {
+      const res=responseCapture();
+      await handleGeneration(request('POST',{model:'gpt-image-2',prompt:'test',size:'1:1',resolution:'1k',n:1,planBudgetMicros:1},'userToken',{'idempotency-key':'plan-mismatch'}),res,CONFIG);
+      assert.equal(res.statusCode,409);assert.equal(JSON.parse(res.body).error.code,'plan_price_changed');
+      assert.equal(calls,0);assert.equal(loadDataStore().spendLogs.length,0);
+      assert.equal(loadDataStore().users['user@example.com'].balanceMicros,10000000);
+    } finally {restore();}
+  });
+});
+
 test('parallel submissions atomically cap groups before debit/provider, replay at cap, batch is one slot', { timeout: 10000 }, async () => {
   await withDataDir(async () => {
     const previous = process.env.MAX_ACTIVE_REQUESTS;

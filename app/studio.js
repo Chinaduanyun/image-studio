@@ -130,7 +130,18 @@
       card.append(action('选片对比',view));
       link.onclick=e=>{e.preventDefault();view();};
     }
-    studio.summary?.(summary);
+    if (state.filtered.length && window.StudioProjectExport) {
+      const stats=window.StudioProjectExport.summary(state.filtered);
+      summary.append(node('span',`关联 ${stats.workCount} 个完整作品 · 已结算 ${ns.formatMicros(stats.settledMicros)} · 未知 ${stats.unknownCount} 个（跨项目不拆分）`));
+      summary.append(action('打包筛选结果',async (event,c)=>{
+        const button=event.currentTarget;button.disabled=true;notice('正在打包归档原图…');
+        try {
+          const name=filter.selectedOptions[0].textContent;
+          const result=await window.StudioProjectExport.download(state.filtered,name);
+          if(current(c))notice(`已打包 ${result.downloaded} 张，跳过 ${result.skipped} 张。`);
+        } finally {button.disabled=false;}
+      }));
+    }
   }
   function compare(photo) {
     const c=context(), list=state.filtered.slice();

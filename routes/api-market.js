@@ -572,6 +572,11 @@ async function handleGeneration(req, res, config) {
     return;
   }
 
+  // Optional plan guard only: never accept a client supplied price for charging.
+  if (rawPayload.planBudgetMicros !== undefined && rawPayload.planBudgetMicros !== cost.totalMicros) {
+    sendJson(res, 409, { error: { code: 'plan_price_changed', message: '价格已变化，请重新报价；未提交。' } });
+    return;
+  }
   const batchId = createId('batch');
   const singleId = createId('usage');
   const precharge = await withDataStoreMutation((latestData) => {

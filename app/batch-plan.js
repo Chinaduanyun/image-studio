@@ -18,7 +18,7 @@
     return Object.values(value).some(entry => hasSharedMemory(entry, seen));
   }
 
-  function create({ limit = 1, submit, onChange = () => {} } = {}) {
+  function create({ limit = 1, submit, onChange = () => {}, restored = [] } = {}) {
     if (limit !== 1 && limit !== 2) throw new RangeError('Invalid batch limit');
     if (typeof submit !== 'function' || typeof onChange !== 'function') throw new TypeError('Invalid batch callback');
 
@@ -27,7 +27,7 @@
     const retryByFailure = new Map();
     let revision = 0;
     let paused = true;
-    let running = 0;
+    let running = 0, slots = limit;
     let disposed = false;
     let busy = false;
 
@@ -66,7 +66,7 @@
         item = structuredClone(source);
         if (!item || Object.prototype.toString.call(item) !== '[object Object]' || hasSharedMemory(item)) return false;
       } catch { return false; }
-      if (newId !== undefined) item.id = newId;
+      if (newId !== undefined) { item.id = newId; item.retryOf = source.id; }
       const { id, costMicros } = item;
       if (typeof id !== 'string' || !id.trim() || used.has(id)) return false;
       if (!Number.isSafeInteger(costMicros) || costMicros < 0 || !Number.isSafeInteger(totalCost() + costMicros)) return false;
@@ -88,7 +88,7 @@
     }
 
     function pump() {
-      while (!paused && running < limit) {
+      while (!paused && running < slots) {
         const item = items.find(entry => entry.status === 'queued');
         if (!item) break;
         item.status = 'running';
@@ -109,6 +109,18 @@
       }
     }
 
+    // Hydration is never a confirmation. A tab lost after dispatch intent has
+    // no authority to decide whether its request reached the service.
+    if (!Array.isArray(restored)) throw new TypeError('Invalid saved plan');
+    for (const entry of structuredClone(restored)) {
+      const {id,costMicros,status} = entry || {};
+      if (typeof id !== 'string' || !id.trim() || used.has(id) || hasSharedMemory(entry) ||
+          !Number.isSafeInteger(costMicros) || costMicros < 0 || !Number.isSafeInteger(totalCost()+costMicros) ||
+          !['queued','running','success','failed','unknown'].includes(status)) throw new Error('Invalid saved item');
+      if (status === 'running') entry.status = 'unknown';
+      if (entry.retryOf) retryByFailure.set(entry.retryOf,id);
+      used.add(id); items.push(entry);
+    }
     return {
       snapshot,
       add: item => mutate(() => paused && append(item)),
@@ -126,7 +138,10 @@
         const index = items.findIndex(item => item.id === id && item.status === 'queued');
         if (!paused || index < 0 || !Number.isInteger(toIndex) || items[toIndex]?.status !== 'queued') return false;
         if (index === toIndex) return false;
-        items.splice(toIndex, 0, items.splice(index, 1)[0]);
+        const queued = items.map((item,i)=>item.status === 'queued' ? i : -1).filter(i=>i>=0);
+        const ordered = queued.map(i=>items[i]);
+        ordered.splice(queued.indexOf(toIndex),0,ordered.splice(queued.indexOf(index),1)[0]);
+        queued.forEach((i,n)=>{items[i]=ordered[n];});
         changed();
         return true;
       }),
@@ -135,8 +150,10 @@
         if (!paused || !failed || retryByFailure.has(id) || typeof newId !== 'string') return false;
         return append(failed, newId);
       }),
-      start: (confirmedRevision, confirmedMicros) => mutate(() => {
+      start: (confirmedRevision, confirmedMicros, available = limit) => mutate(() => {
         if (!paused || confirmedRevision !== revision || confirmedMicros !== pendingCost()) return false;
+        if (!Number.isSafeInteger(available) || available < 1) return false;
+        slots = Math.min(limit,available);
         if (!items.some(item => item.status === 'queued')) return false;
         paused = false;
         changed();

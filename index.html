@@ -254,7 +254,7 @@
             </div>
           </div>
           </details>
-          <div id="studioTools" class="studio-row"><button class="secondary" type="button" data-studio-open>项目与收藏</button></div>
+          <div id="studioTools" class="studio-row"><button class="secondary" type="button" data-studio-open>项目与收藏</button><button class="secondary" type="button" id="planOpen">批量计划</button></div>
         </div>
 
         <div class="preview-composer-footer">
@@ -686,8 +686,25 @@
       <div id="studioGrid"></div>
     </section>
   </dialog>
+  <dialog id="planDesk" aria-labelledby="planTitle">
+    <header class="studio-row"><h2 id="planTitle">批量计划</h2><button class="secondary" type="button" id="planClose">关闭并暂停</button></header>
+    <p>每行一条独立提示词。设置和参考图仅应用于本次加入的条目，不影响创作草稿。</p>
+    <fieldset id="planFields">
+      <textarea id="planText" rows="3" aria-label="批量提示词" placeholder="清晨的海岸线&#10;傍晚的山间小屋"></textarea>
+      <div id="planOptions" class="studio-row"></div>
+      <label>本组参考图（可选）<input id="planFiles" type="file" multiple accept="image/png,image/jpeg,image/webp"></label>
+      <p>官方参考图会先上传以获取报价。加入计划不生成图片。</p>
+      <button id="planAdd" type="button">报价并加入计划</button>
+    </fieldset>
+    <div id="planItems"></div>
+    <div id="planMessage" role="status"></div>
+    <footer><strong id="planTotals"></strong><div class="studio-row"><button id="planStart" type="button">核对预算并开始</button><button id="planPause" class="secondary" type="button">暂停未发项</button></div></footer>
+  </dialog>
   <script src="./app/compare.js"></script>
+  <script src="./app/project-export.js"></script>
+  <script src="./app/batch-plan.js"></script>
   <script src="./app/studio.js"></script>
+  <script src="./app/plan-ui.js"></script>
   <script src="./app/main.js"></script>
   <script src="./app/password-ui.js"></script>
   <script src="./app/registration-ui.js"></script>
