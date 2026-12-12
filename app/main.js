@@ -113,13 +113,30 @@
   ns.startApp = async () => {
     if (starting) return;
     starting = true;
-    ns.state.authRestoring = Boolean(ns.getStoredSession().token);
+    ns.state.authRestoring = true;
     ns.state.authRestoreError = '';
     ns.renderAuthState();
     ns.els.runBtn.disabled = true;
     ns.els.priceTotal.textContent = '--';
     try {
       await ns.loadPublicConfig();
+      const address = ns.state.publicConfig?.appOrigin;
+      if (address) {
+        const official = new URL(address);
+        const local = official.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(official.hostname);
+        if (address !== official.origin || (official.protocol !== 'https:' && !local)) throw new Error('站点地址配置不正确');
+        const link = document.getElementById('studioOriginLink');
+        const wrongOrigin = official.origin !== window.location.origin;
+        link?.classList.toggle('hidden', !wrongOrigin);
+        if (wrongOrigin) {
+          ns.state.authRestoreError = '当前不是正式登录地址。请在新标签页打开工作台。此处的登录和本地草稿会保留，不会跨域传送。';
+          link.href = official.origin + '/';
+          link.textContent = `打开正式地址 ${official.origin}`;
+          return;
+        }
+        const label = document.getElementById('studioAddress');
+        if (label) label.textContent = `正式登录地址 · ${official.origin}`;
+      }
       if (!defaultsInitialized) { ns.initDefaults(); defaultsInitialized = true; }
       if (!eventsBound) { ns.bindEvents(); eventsBound = true; }
       ns.setBusy(false);

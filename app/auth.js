@@ -265,6 +265,8 @@
     return true;
   };
   ns.handleLogin = async () => {
+    const official = ns.state.publicConfig?.appOrigin;
+    if (official && official !== window.location.origin) return ns.setLoginStatus('请从正式地址登录。', 'error');
     const email = ns.els.emailInput.value.trim();
     const password = ns.els.passwordInput.value;
     ns.els.passwordInput.value = '';
@@ -277,7 +279,13 @@
     try {
       const result = await ns.requestJson('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ email, password }) });
       if (attemptId !== ns.state.loginAttemptId) return;
-      if (!result.ok) return ns.setLoginStatus(ns.getErrorMessage(result, `登录失败：HTTP ${result.status}`), 'error');
+      if (!result.ok) {
+        const message = result.status === 429 ? '尝试过于频繁，请稍后再试。'
+          : result.status >= 500 ? '登录服务暂时不可用，请稍后再试。'
+          : result.status === 403 && ns.getErrorMessage(result,'').includes('来源') ? '登录地址不匹配，请刷新并核对正式地址。'
+          : ns.getErrorMessage(result, '登录失败，请检查邮箱和密码。');
+        return ns.setLoginStatus(message, 'error');
+      }
       if (!result.json?.token || !result.json?.user) return ns.setLoginStatus('登录响应无效（网关未返回有效数据），请稍后重试。', 'error');
       ns.discardPendingActivation?.();
       ns.resetAccountRuntime();
@@ -300,7 +308,7 @@
       if (ns.state.session.user.isAdmin) await ns.loadAdminData();
       if (!ns.isAccountContextCurrent(epoch, token, ownerEmail)) return;
     } catch (error) {
-      if (attemptId === ns.state.loginAttemptId) ns.setLoginStatus(`登录失败：${error?.message || error}`, 'error');
+      if (attemptId === ns.state.loginAttemptId) ns.setLoginStatus('未能完成登录，请检查网络后重试。原草稿不会被清空。', 'error');
     } finally {
       if (attemptId === ns.state.loginAttemptId) {
         ns.els.loginBtn.disabled = false;

@@ -12,6 +12,7 @@
 <body class="preview-page">
   <section id="authRestorePanel" class="auth-restore-panel" aria-live="polite">
     <p id="authRestoreStatus">正在恢复登录…</p>
+    <a id="studioOriginLink" class="hidden" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"></a>
     <button id="authRestoreRetry" class="secondary compact hidden" type="button">重试</button>
   </section>
   <section id="loginPanel" class="login-shell preview-login-shell hidden">
@@ -29,7 +30,7 @@
       <div class="preview-login-form">
         <div class="preview-eyebrow">Private workspace</div>
         <h1>欢迎回来</h1>
-        <p class="app-subtitle">使用管理员已添加的邮箱进入图片生成工作台。</p>
+        <p class="app-subtitle" id="studioAddress">请使用已开通的账号登录。</p>
         <div class="field">
           <label for="emailInput">邮箱地址</label>
           <input id="emailInput" type="email" autocomplete="email" placeholder="you@example.com" />

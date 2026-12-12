@@ -22,6 +22,7 @@ function handlePublicConfig(req, res) {
   }
 
   sendJson(res, 200, {
+    ...(process.env.APP_ORIGIN ? { appOrigin: require('../lib/auth-origin').appOrigin() } : {}),
     features: { quickBatchEnabled: QUICK_BATCH_ENABLED, hybridImages: process.env.IMAGE_PROVIDER_MODE === 'cpa', marketFallbackEnabled: Boolean(require('../lib/market-image').marketConfig()) },
     officialImages: require('../lib/openai-image-runtime').getOpenAIImageRuntime().capabilities,
     pricing: {
