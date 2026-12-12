@@ -126,9 +126,29 @@
       for(const child of descendants)versions.append(versionButton('分支',child));
       card.append(versions);
       if(ns.isEditableMedia(photo.url))card.append(action('从此图继续',(_,c)=>branch(photo,c),true));
-      studio.decorate?.(photo,card,link);
+      const view=()=>compare(photo);
+      card.append(action('选片对比',view));
+      link.onclick=e=>{e.preventDefault();view();};
     }
     studio.summary?.(summary);
+  }
+  function compare(photo) {
+    const c=context(), list=state.filtered.slice();
+    const items=list.map(p=>({id:p.key,url:p.url,label:`第 ${p.index+1} 张 · ${(p.work.prompt || '未命名').slice(0,60)}`,favorite:!!tag(p).star}));
+    window.StudioCompare.open({items,index:list.indexOf(photo),
+      onFavorite:(id,next)=>{
+        if(!current(c))return;
+        update(c,m=>{(m.tags[id] ||= {}).star=next;}).then(()=>{if(current(c))render();}).catch(()=>{
+          if(current(c)){window.StudioCompare.close();notice('收藏未保存，请检查本地空间。');}
+        });
+      },
+      onEdit:id=>{
+        if(!current(c))return;
+        const chosen=list.find(p=>p.key===id);
+        if(!chosen || !ns.isEditableMedia(chosen.url))return notice('该格式不可编辑，请选择静态图片。');
+        desk.close();void ns.startEditFromUrl(chosen.url,'stored');
+      }
+    });
   }
   function versionButton(label,photo) {
     const button=action(`${label} · 第 ${photo.index+1} 张 · ${(photo.work.prompt || '').slice(0,32)}`,()=>{
@@ -215,7 +235,7 @@
   for(const mode of ['new','rename','remove'])$(mode+'Project').onclick=guard((_,c)=>manage(mode,c));
   const reset=ns.resetAccountRuntime;
   ns.resetAccountRuntime=()=>{
-    version++; desk.close();studio.reset?.();
+    version++; window.StudioCompare?.close();desk.close();studio.reset?.();
     Object.assign(state,{meta:null,works:[],photos:[],filtered:[],project:'*'});
     for (const id of ['studioGrid','studioSummary','projectFilter','studioNotice'])$(id).replaceChildren();
     $('onlyStars').checked=false;$('studioSearch').value='';reset();

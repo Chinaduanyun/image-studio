@@ -69,6 +69,15 @@ async function verify(browser,width,height){
   await page.locator('.studio-versions summary').nth(1).click();
   await page.getByText(/上一个版本/).click();
   assert.ok(await page.locator('.studio-versions').first().evaluate(el=>el.open));
+  await page.locator('#studioGrid article').first().getByText('选片对比').click();
+  await page.keyboard.press('ArrowRight');assert.equal(await page.textContent('.sc-position'),'2 / 3');
+  await page.click('.sc-favorite');await page.waitForFunction(()=>ImageGen.studio.tag(ImageGen.studio.state.photos[1]).star);
+  await page.click('.sc-toggle');await page.click('.sc-plus');
+  const box=await page.locator('.sc-pane').first().boundingBox();
+  await page.mouse.move(box.x+30,box.y+40);await page.mouse.down();await page.mouse.move(box.x+52,box.y+56);await page.mouse.up();
+  const transforms=await page.locator('.sc-media').evaluateAll(els=>els.map(e=>e.style.transform));
+  assert.equal(transforms[0],transforms[1]);assert.match(transforms[0],/scale\(1.25\)/);assert.doesNotMatch(transforms[0],/translate\(0px, 0px\)/);
+  await shot('compare');await page.keyboard.press('Escape');await page.waitForSelector('.sc-dialog',{state:'detached'});
   assert.deepEqual(posts,['/api/auth/login']);assert.deepEqual(errors,[]);
   await page.close();console.log('PASS',width,height);
 }

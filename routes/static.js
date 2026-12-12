@@ -14,6 +14,8 @@ const STATIC_ALLOWLIST = new Set([
   '/app/payment-styles.css',
   '/app/studio.css',
   '/app/studio.js',
+  '/app/compare.js',
+  '/app/compare.css',
   '/app/state.js',
   '/app/dom.js',
   '/app/utils.js',

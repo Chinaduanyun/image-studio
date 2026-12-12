@@ -180,12 +180,12 @@ test('production page preserves selectable values, progress steps and asset orde
   );
 
   const styles = [...html.matchAll(/<link\b[^>]*\bhref="([^"]+\.css)"[^>]*>/g)].map((match) => match[1]);
-  assert.deepEqual(styles, ['./styles.css', './workspace.css', './app/studio.css']);
+  assert.deepEqual(styles, ['./styles.css', './workspace.css', './app/studio.css', './app/compare.css']);
   const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/g)].map((match) => match[1]);
   assert.deepEqual(scripts, [
     './config.example.js', './app/state.js', './app/dom.js', './app/utils.js', './app/zip.js', './app/image-settings.js', './app/pricing.js',
     './app/auth.js', './app/references.js', './app/generation.js', './app/results.js', './app/history.js',
-    './app/admin.js', './app/edit.js', './app/edit-references.js', './app/edit-canvas.js', './app/workspace.js', './app/mobile-layout.js', './app/studio.js', './app/main.js', './app/password-ui.js', './app/registration-ui.js', './workspace-shell.js'
+    './app/admin.js', './app/edit.js', './app/edit-references.js', './app/edit-canvas.js', './app/workspace.js', './app/mobile-layout.js', './app/compare.js', './app/studio.js', './app/main.js', './app/password-ui.js', './app/registration-ui.js', './workspace-shell.js'
   ]);
 });
 
