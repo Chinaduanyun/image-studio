@@ -24,6 +24,36 @@ const payload = () => ({ prompt: 'test', size: '16:9', resolution: '4k', quality
 const result = () => [{ base64: png.toString('base64') }];
 const current = () => store.loadDataStore().spendLogs[0];
 
+for (const stage of ['spool-file','spool-dir','image-file','image-dir']) {
+  test(`hybrid ${stage} sync fault never settles early or reposts`, async () => {
+    await fixture();
+    const id = `fault_${stage}`;
+    await store.withDataStoreMutation(data => { data.spendLogs[0].id = id; });
+    const sync = fs.fsyncSync;
+    let calls = 0, fired = false;
+    fs.fsyncSync = fd => {
+      const target = fs.readlinkSync(`/proc/self/fd/${fd}`);
+      const folder = stage.startsWith('spool') ? 'pending-results' : 'images';
+      if (!fired && target.includes(`/${folder}`) && fs.fstatSync(fd).isDirectory() === stage.endsWith('dir')) {
+        fired = true; throw new Error('sync fault');
+      }
+      return sync(fd);
+    };
+    const deps = { cpa: async () => { calls++; return result(); } };
+    try { await runner.startTask(id, payload(), deps); } finally { fs.fsyncSync = sync; }
+    assert.ok(fired); assert.equal(current().settled, false);
+    await runner.recoverTasks(true, deps); await runner.recoverTasks(false, deps);
+    assert.equal(calls, 1); assert.equal(current().chargedMicros,100);
+    if (stage === 'spool-file') {
+      assert.equal(current().status,'submission_unknown');
+      assert.ok(fs.existsSync(path.join(process.env.DATA_DIR,'pending-results',`${id}.json.tmp`)));
+    } else {
+      assert.equal(current().status,'completed');
+      assert.deepEqual(fs.readFileSync(path.join(store.getImageStoreDir(),current().imageFiles[0].fileName)),png);
+    }
+  });
+}
+
 test('hybrid archives actual specifications and settles the locked quote once', async () => {
   await fixture(); let calls = 0;
   await Promise.all([runner.startTask('task1', payload(), { cpa: async () => { calls++; return result(); } }), runner.startTask('task1', payload(), { cpa: async () => { calls++; return result(); } })]);

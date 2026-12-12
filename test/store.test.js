@@ -41,6 +41,30 @@ async function withAsyncDataDir(run) {
   }
 }
 
+test('idle stale scans skip replacements, but expiry and real mutations persist even on false', async () => {
+  await withAsyncDataDir(async dir => {
+    const {markStaleSubmittingUnknown} = require('../lib/spend-logs');
+    const scan = () => withDataStoreMutation(data => markStaleSubmittingUnknown(data));
+    const disk = () => JSON.parse(fs.readFileSync(path.join(dir,'app-data.json'),'utf8'));
+    const data = emptyStore(), email = 'user@example.com';
+    data.users[email] = {email,active:true};
+    data.sessions.old = {email,expiresAt:'2021-01-01T00:00:00Z'};
+    data.sessions.live = {email,expiresAt:'2999-01-01T00:00:00Z'};
+    require('./auth-fixture.cjs').prepare(data); saveDataStore(data);
+    assert.equal(await scan(),false); assert.deepEqual(Object.keys(disk().sessions),['live']);
+    await withDataStoreMutation(draft => {
+      draft.spendLogs.push({id:'old',type:'generation',status:'submitting',createdAt:'2020-01-01'});
+      return false;
+    });
+    assert.equal(disk().spendLogs[0].status,'submitting');
+    assert.equal(await scan(),true); assert.equal(disk().spendLogs[0].status,'submission_unknown');
+    const rename = fs.promises.rename; let calls = 0;
+    fs.promises.rename = (...args) => { calls++; return rename(...args); };
+    try { await Promise.all(Array.from({length:10},scan)); assert.equal(calls,0); }
+    finally { fs.promises.rename = rename; }
+  });
+});
+
 test('round-trips a version 2 store', { concurrency: false }, () => {
   withDataDir(() => {
     const data = emptyStore();
