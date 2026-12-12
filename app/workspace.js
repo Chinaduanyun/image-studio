@@ -27,14 +27,14 @@
       });
     } finally { db.close(); }
   }
-  const editorFields = ['editModel', 'editPrompt', 'editAspectRatio', 'editResolution', 'editAnnotationText', 'editAppendToggle'];
-  const fields = ['model', 'aspectRatio', 'resolution', 'quality', 'imageCount', 'outputFormat', 'outputCompression'];
+  const editorFields = [...(ns.image26EditorFields || []), 'editModel', 'editPrompt', 'editAspectRatio', 'editResolution', 'editAnnotationText', 'editAppendToggle'];
+  const fields = [...(ns.image26Fields || []), 'model', 'aspectRatio', 'resolution', 'quality', 'imageCount', 'outputFormat', 'outputCompression', 'background'];
   function captureDraft() {
     const edit = ns.state.edit;
     // Only uploaded image data is durable; stored asset URLs are revalidated before reuse.
-    return { prompt: ns.els.prompt.value, fields: Object.fromEntries(fields.map(k => [k, ns.els[k].value])), references: structuredClone(ns.state.referenceImages),
-      edit: edit ? { ...edit, image: null, referencesLoading: false, imageLoading: false, strokes: structuredClone(edit.strokes), referenceImages: structuredClone(edit.referenceImages) } : null,
-      editPrompt: ns.els.editPrompt?.value || '', editorFields: Object.fromEntries(editorFields.filter(k => ns.els[k]).map(k => [k, k === 'editAppendToggle' ? ns.els[k].checked : ns.els[k].value])) };
+    return { schemaVersion: 2, prompt: ns.els.prompt.value, fields: Object.fromEntries(fields.filter(k => ns.els[k]).map(k => [k, k === 'useResponses' ? ns.els[k].checked : ns.els[k].value])), references: structuredClone(ns.state.referenceImages),
+      edit: edit ? { ...edit, image: null, maskImage:null, markupImage:null,referencesLoading: false, imageLoading: false, strokes: structuredClone(edit.strokes), referenceImages: structuredClone(edit.referenceImages) } : null,
+      editPrompt: ns.els.editPrompt?.value || '', editorFields: Object.fromEntries(editorFields.filter(k => ns.els[k]).map(k => [k, ['editAppendToggle','editUseResponses'].includes(k) ? ns.els[k].checked : ns.els[k].value])) };
   }
   let draft = null, hydrating = null, restoring = false, restoration = null, editPreparation = null, draftHydrationError = null;
   function persist() {
@@ -46,7 +46,8 @@
     return next;
   }
   async function restoreDraft({ strict = false } = {}) {
-    let finish, assetFailure = false;
+    let finish, assetFailure = false, refreshedEdit;
+    const originalDraft=draft;
     const hydration = { context: context(), promise: new Promise(resolve => { finish = resolve; }) }; hydrating = hydration;
     ns.updatePendingUi();
     try {
@@ -55,11 +56,14 @@
     selected = ''; const rev = ++revision; const c = context();
     if (draft) {
       ns.els.prompt.value = draft.prompt || '';
-      for (const field of fields) if (draft.fields?.[field] !== undefined) ns.els[field].value = draft.fields[field];
+      if(ns.els.useResponses) ns.els.useResponses.checked = draft.fields?.useResponses === true;
+      if(ns.els.editUseResponses) ns.els.editUseResponses.checked = draft.editorFields?.editUseResponses === true;
+      if (ns.els.background) ns.els.background.value = draft.fields?.background || 'auto';
+      for (const field of fields) if (ns.els[field] && draft.fields?.[field] !== undefined) { if (field === 'useResponses') ns.els[field].checked = draft.fields[field] === true; else ns.els[field].value = draft.fields[field]; }
       ns.state.referenceImages = structuredClone(draft.references || []);
       ns.resetEditState?.();
       if (ns.els.editModel) ns.els.editModel.value = draft.editorFields?.editModel || ns.els.model.value;
-      for (const [k, value] of Object.entries(draft.editorFields || {})) if (ns.els[k]) { if (k === 'editAppendToggle') ns.els[k].checked = value; else ns.els[k].value = value; }
+      for (const [k, value] of Object.entries(draft.editorFields || {})) if (ns.els[k]) { if (['editAppendToggle','editUseResponses'].includes(k)) ns.els[k].checked = k === 'editUseResponses' ? value === true : value; else ns.els[k].value = value; }
       if (ns.els.editPrompt) ns.els.editPrompt.value = draft.editPrompt || '';
       if (draft.edit?.sourceUrl) {
         ns.state.edit = { ...structuredClone(draft.edit), image: null, referencesLoading: false, imageLoading: false };
@@ -67,20 +71,35 @@
         if (edit.sourceUrl) {
           let source = edit.sourceUrl;
           if (!source.startsWith('data:image/')) {
-            try { source = (await fetchInput({ url: source, fileName: source.split('/').pop() }, c)).value; }
+            try { source = (await fetchInput({ url: source, fileName: source.split('/').pop() }, c,ns.isDirectModel?.(ns.els.model.value))).value; }
             catch (error) { if (strict) { assetFailure = true; throw error; } if (current(c) && revision === rev) ns.resetEditState?.(); source = ''; }
           }
           if (!current(c) || revision !== rev) return;
           await new Promise((resolve, reject) => {
             const image = new Image();
-            image.onload = () => { if (current(c) && revision === rev && ns.state.edit === edit) { edit.image = image; edit.imageLoading = false; edit.referencesLoading = false; ns.renderEditor?.(); } resolve(); };
+            image.onload = () => { if (current(c) && revision === rev && ns.state.edit === edit) { edit.image = image;edit.sourceUrl=source;edit.naturalWidth=image.naturalWidth;edit.naturalHeight=image.naturalHeight;edit.imageLoading = false; edit.referencesLoading = false; ns.renderEditor?.(); } resolve(); };
             image.onerror = () => { if (strict) { assetFailure = true; return reject(new Error('草稿底图载入失败，请重试。')); } if (current(c) && revision === rev && ns.state.edit === edit) ns.resetEditState?.(); resolve(); };
             image.src = source;
           });
+          for (const auxiliary of ['mask', 'markup']) {
+          if(edit[`${auxiliary}SourceUrl`]){
+            let maskSource;
+            const sourceUrl = edit[`${auxiliary}SourceUrl`];
+            try{maskSource=(await fetchInput({url:sourceUrl,fileName:sourceUrl.split('/').pop(),role:auxiliary},c,true)).value;}catch(error){assetFailure=true;throw error;}
+            if(!current(c)||revision!==rev)return;
+            await new Promise((resolve,reject)=>{const mask=new Image();mask.onload=()=>{if(current(c)&&revision===rev&&ns.state.edit===edit){if(mask.naturalWidth!==edit.naturalWidth||mask.naturalHeight!==edit.naturalHeight){assetFailure=true;return reject(new Error('恢复的蒙版与底图尺寸不一致。'));}edit[`${auxiliary}Image`]=mask;edit[`${auxiliary}SourceUrl`]=maskSource;ns.redrawEditAnnotations?.();}resolve();};mask.onerror=()=>{assetFailure=true;reject(new Error('蒙版载入失败，原草稿已保留。'));};mask.src=maskSource;});
+          }
+          }
+          if(current(c)&&revision===rev&&ns.state.edit===edit)refreshedEdit=edit;
         }
       }
     }
-    if (!current(c) || revision !== rev) return;
+    if (!current(c) || revision !== rev || draft!==originalDraft) return;
+    if(refreshedEdit){
+      draft.edit={...draft.edit,sourceUrl:refreshedEdit.sourceUrl,...(refreshedEdit.maskSourceUrl?{maskSourceUrl:refreshedEdit.maskSourceUrl}:{}),...(refreshedEdit.markupSourceUrl?{markupSourceUrl:refreshedEdit.markupSourceUrl}:{})};
+      await persist();
+      if(!current(c)||revision!==rev||draft!==originalDraft)return;
+    }
     draftHydrationError = null;
     ns.updatePromptStats(); ns.updateModelUi(); ns.renderReferences(); ns.renderEditor?.();
     return true;
@@ -122,10 +141,12 @@
     if (!selected && !draftHydrationError) draft = captureDraft();
     if (selected && !registry.get(selected)?.taskId && !registry.get(selected)?.batchId && !window.confirm('提交状态未知。原请求和原标识将继续保留，不会重发。确认另开草稿？')) return;
     if (!confirmDraftReplacement()) return;
+    const uiContext = context();
     const specs = draft?.fields || captureDraft().fields;
     draftHydrationError = null;
-    draft = { fields: specs, prompt: '', references: [], edit: null };
-    ns.resetEditState?.(); await restoreDraft(); await persist().catch(storageError); drawer.close();
+    draft = { fields: {...specs,useResponses:false}, prompt: '', references: [], edit: null };
+    ns.resetEditState?.(); await restoreDraft(); await persist().catch(storageError);
+    if (current(uiContext)) { drawer.close(); ns.showMobileRegion?.('workspace', 'settings'); }
   };
   const recoveryPanels = ['status', 'editEmptyStatus'].filter(name => ns.els[name]).map(name => {
     const panel = document.createElement('div'); panel.dataset.workspaceDraftRecovery = 'true'; panel.setAttribute('role', 'alert');
@@ -242,7 +263,9 @@
   function showSnapshot(task) {
     ns.els.prompt.value = task.prompt || '';
     const settings = task.settings || {};
-    const values = { model: task.model || settings.model, aspectRatio: settings.size, resolution: settings.resolution, quality: settings.quality, imageCount: settings.n, outputFormat: settings.output_format, outputCompression: settings.output_compression };
+    if(ns.els.useResponses) ns.els.useResponses.checked = settings.use_responses === true;
+    if (ns.els.background) ns.els.background.value = settings.background || 'auto';
+    const values = { model: task.model || settings.model, aspectRatio: settings.size, resolution: settings.resolution, quality: settings.quality, imageCount: settings.n, outputFormat: settings.output_format, outputCompression: settings.output_compression, background: settings.background, complexity: settings.complexity, frameCount: settings.frame_count, frameDurationMs: settings.frame_duration_ms, svgAuthor: settings.svg?.model || '', svgEffort: settings.svg?.reasoning?.effort || 'none' };
     for (const [field, value] of Object.entries(values)) if (value !== undefined) ns.els[field].value = value;
     ns.state.referenceImages = []; ns.renderReferences(); ns.updatePromptStats();
   }
@@ -251,20 +274,27 @@
     if (!selected && !draftHydrationError) draft = captureDraft();
     ns.invalidateReferenceReads?.();
     selected = id; revision++; ns.state.result = registry.get(id); showSnapshot(ns.state.result);
-    ns.renderResult({ focus: false }); ns.updatePendingUi(); await persist().catch(storageError); drawer.close();
+    const uiContext = context();
+    ns.renderResult({ focus: false }); ns.updatePendingUi(); await persist().catch(storageError);
+    if (current(uiContext)) { drawer.close(); ns.showMobileRegion?.('workspace', 'canvas'); }
   }
-  async function fetchInput(file, c) {
-    if (!file.fileName || file.url !== `/api/stored-images/${file.fileName}`) throw new Error('输入图片地址无效');
+  async function fetchInput(file, c,direct=false) {
+    if (!file.fileName || (file.url !== `/api/stored-images/${file.fileName}` && !(direct && /^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(file.url)))) throw new Error('输入图片地址无效');
     const response = await fetch(file.url, { cache: 'no-store', credentials: 'same-origin', headers: { Authorization: `Bearer ${c.token}` } });
     if (!response.ok) throw new Error('输入图片已删除或无权读取');
     const blob = await response.blob();
-    if (!/^image\/(png|jpeg|webp)$/.test(blob.type) || blob.size > ns.constants.MAX_REFERENCE_IMAGE_BYTES) throw new Error('输入图片格式或大小不符合限制');
+    if(!current(c))throw new Error('账号已变化，未读取输入图片。');
+    const maxBytes=direct?10*1024*1024:ns.constants.MAX_REFERENCE_IMAGE_BYTES;
+    if (!/^image\/(png|jpeg|webp)$/.test(blob.type) || blob.size > maxBytes) throw new Error('输入图片格式或大小不符合限制');
+    if(direct){const input=await ns.uploadDirectInput(blob, {epoch:c.epoch,token:c.token,email:c.email}, file.role==='markup'?'markup':'');if(!current(c))throw new Error('账号已变化，未复制输入图片。');return {...input,name:'任务输入'};}
     return { id: ns.createIdempotencyKey(), type: 'file', name: '任务输入', value: await ns.referenceFileToDataUrl(blob), bytes: blob.size };
   }
   function requestInputs(task) {
     const expected = task.referenceImageCount;
     if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('原请求参考图数量未知，无法完整复制。');
     if (expected > ns.constants.MAX_REFERENCE_IMAGES) throw new Error('参考图超过 16 张，未复制。');
+    const auxiliary = ['mask','markup'].includes(task.settings?.native_edit_mode) ? task.settings.native_edit_mode : '';
+    const mask = Boolean(auxiliary);
     let files = task.inputFiles || [];
     if (task.kind === 'batch') {
       const child = task.children?.[0];
@@ -272,10 +302,10 @@
       if (child.referenceImageCount !== expected) throw new Error('批次原请求参考图数量未知或不一致，未复制。');
       files = child.inputFiles || [];
     }
-    if (files.length !== expected) throw new Error('原请求输入不完整或不可用，未复制。');
+    if (files.length !== expected+(mask?1:0) || (mask && (files.filter(f=>f.role===auxiliary).length!==1 || files[0]?.role!=='base' || files.at(-1)?.role!==auxiliary))) throw new Error('原请求输入不完整或不可用，未复制。');
     return files;
   }
-  async function copyTask(id) {
+  async function copyTask(id, suppliedTask = null) {
     if (ns.state.isBusy || restoring || hydrating || editPreparation) return;
     if (!confirmDraftReplacement()) return;
     const referenceGeneration = ns.invalidateReferenceReads();
@@ -283,24 +313,39 @@
     const valid = () => current(c) && revision === op && ns.isReferenceGenerationCurrent(referenceGeneration) && !ns.state.isBusy;
     try {
       if (!await sync() || !valid()) return;
-      const task = registry.get(id);
+      const task = registry.get(id) || suppliedTask;
       if (!task || task.assetsDeleted) throw new Error('任务输入已删除或不可用');
       const references = [];
       for (const file of requestInputs(task)) {
-        const ref = await fetchInput(file, c);
+        const ref = await fetchInput(file, c,ns.isDirectModel?.(task.model));
         if (!valid()) return;
         references.push(ref);
-        if (references.reduce((sum, item) => sum + item.bytes, 0) > ns.constants.MAX_REFERENCE_TOTAL_BYTES) throw new Error('参考图合计超过 18MB，未复制。');
+        const totalLimit=ns.isDirectModel?.(task.model)?100*1024*1024:ns.constants.MAX_REFERENCE_TOTAL_BYTES;
+        if (references.reduce((sum, item) => sum + item.bytes, 0) > totalLimit) throw new Error('参考图合计超过当前模型限制，未复制。');
       }
       if (!valid()) return;
       const settings = task.settings || {};
+    if(ns.els.useResponses) ns.els.useResponses.checked = settings.use_responses === true;
       draftHydrationError = null;
-      draft = { prompt: task.prompt || '', fields: { model: task.model || settings.model, aspectRatio: settings.size, resolution: settings.resolution, quality: settings.quality, imageCount: settings.n, outputFormat: settings.output_format, outputCompression: settings.output_compression }, references, edit: null };
+      draft = { prompt: task.prompt || '', fields: { model: task.model || settings.model, aspectRatio: settings.size, resolution: settings.resolution, quality: settings.quality, imageCount: settings.n, outputFormat: settings.output_format, outputCompression: settings.output_compression, background: settings.background }, references, edit: null };
+      Object.assign(draft.fields, {useResponses:settings.use_responses === true,complexity:settings.complexity,frameCount:settings.frame_count,frameDurationMs:settings.frame_duration_ms,svgAuthor:settings.svg?.model || '',svgEffort:settings.svg?.reasoning?.effort || 'none'});
+      if(['mask','markup'].includes(settings.native_edit_mode)){
+        const base=references[0],mask=references.at(-1);
+        draft.edit={...ns.createEditState(),sourceUrl:base.value,sourceKind:'upload',mode:settings.native_edit_mode,[`${settings.native_edit_mode}SourceUrl`]:mask.value,referenceImages:references.slice(1,-1)};
+        draft.references=[];draft.editPrompt=task.prompt||'';
+        draft.editorFields={editUseResponses:settings.use_responses === true,editComplexity:settings.complexity,editOutputFormat:settings.output_format,editModel:task.model,editPrompt:task.prompt||'',editAspectRatio:settings.size,editResolution:settings.resolution,editAppendToggle:false};
+      }
       await restoreDraft();
+      if(['mask','markup'].includes(settings.native_edit_mode) && current(c))ns.gotoEditView?.();
       if (!current(c)) return;
-      await persist().catch(storageError); if (current(c)) drawer.close();
+      await persist().catch(storageError);
+      if (current(c)) {
+        drawer.close();
+        if (!['mask','markup'].includes(settings.native_edit_mode)) ns.showMobileRegion?.('workspace', 'settings');
+      }
     } catch (e) { if (valid()) storageError(e); }
   }
+  ns.copyRequestToDraft = task => copyTask(typeof task === 'string' ? task : task.id, typeof task === 'object' ? task : null);
   const oldUpdate = ns.updatePendingUi;
   ns.hasPendingGeneration = () => Boolean(selected);
   ns.isWorkspaceEditLocked = () => !restored || restoring || Boolean(selected) || Boolean(hydrating) || Boolean(editPreparation) || Boolean(draftHydrationError);
@@ -354,7 +399,7 @@
     ns.els.runBtn.textContent = selected ? '查看中 · 请新建下一次' : activeCount >= limit ? `进行中请求已达上限 ${limit}` : ns.state.isBusy ? '提交中…' : '生成图片';
     ns.els.model.title = selected ? '已提交任务的模式不可修改，点击“新建下一次”继续生成。' : '';
     ns.els.prompt.readOnly = ns.isWorkspaceReadOnly();
-    for (const field of fields) ns.els[field].disabled = locked;
+    for (const field of fields) if (ns.els[field]) ns.els[field].disabled = locked;
     const countUnsupported = !ns.isOfficialModel() && !ns.isQuickBatchEnabled();
     if (countUnsupported && !selected) ns.els.imageCount.value = '1';
     ns.els.imageCount.disabled = locked || countUnsupported;
@@ -382,7 +427,7 @@
     capture: () => { revision++; draft = captureDraft(); },
     save: async (task) => { registry.set(task.id, { ...task, recovery: registry.get(task.id)?.recovery || structuredClone(task) }); await persist(); },
     remove: async (id) => { registry.delete(id); await persist(); },
-    accepted: async (task) => { ns.invalidateReferenceReads?.(); selected = task.id; revision++; ns.state.result = { ...task }; ns.renderResult({ focus: false }); await persist(); void sync(); },
+    accepted: async (task) => { const uiContext = context(); ns.invalidateReferenceReads?.(); selected = task.id; revision++; ns.state.result = { ...task }; ns.renderResult({ focus: false }); await persist(); if (current(uiContext)) ns.showMobileRegion?.('workspace', 'canvas'); void sync(); },
     unknown: async (id) => {
       const task = registry.get(id);
       if (!task) return;

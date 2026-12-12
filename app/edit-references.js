@@ -2,7 +2,8 @@
   const ns = window.ImageGen = window.ImageGen || {};
   const references = () => ns.state.edit?.referenceImages || [];
   const maxReferences = () => ns.constants.MAX_REFERENCE_IMAGES - 1;
-  const totalBytes = () => references().reduce((sum, item) => sum + ns.estimateDataUrlBytes(item.value), 0);
+  const limits=()=>ns.getReferenceLimits?.(ns.els?.editModel?.value) || {fileBytes:ns.constants.MAX_REFERENCE_IMAGE_BYTES,totalBytes:ns.constants.MAX_REFERENCE_TOTAL_BYTES,fileLabel:'5MB',totalLabel:'18MB'};
+  const totalBytes = () => references().reduce((sum, item) => sum + (item.bytes || ns.estimateDataUrlBytes(item.value)), 0);
 
   ns.setEditReferenceStatus = (message, type = '') => {
     if (ns.els?.editReferenceStatus) ns.setStatusClass(ns.els.editReferenceStatus, 'status reference-status', message, type);
@@ -19,6 +20,7 @@
   };
 
   ns.renderEditReferences = () => {
+    ns.updateEditParamsNote?.();
     const items = references();
     if (ns.els?.editReferenceCount) ns.els.editReferenceCount.textContent = `${items.length}/${maxReferences()} 张`;
     const grid = ns.els?.editReferencePreviewGrid;
@@ -51,12 +53,13 @@
     if (!images.length || images.length > ns.constants.MAX_REFERENCE_IMAGES) return '底图加参考图最多 16 张（额外参考图最多 15 张）。';
     let bytes = 0;
     for (const [index, image] of images.entries()) {
+      if(ns.isDirectModel?.() && /^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(image))continue;
       if (!/^data:image\/(png|jpeg|webp);base64,/i.test(image)) return `图 ${index + 1} 格式无效，请重新上传。`;
       const size = ns.estimateDataUrlBytes(image);
-      if (!size || size > ns.constants.MAX_REFERENCE_IMAGE_BYTES) return `图 ${index + 1} 不能为空，单张不能超过 5MB。`;
+      if (!size || size > limits().fileBytes) return `图 ${index + 1} 不能为空，单张不能超过 ${limits().fileLabel}。`;
       bytes += size;
     }
-    return bytes > ns.constants.MAX_REFERENCE_TOTAL_BYTES ? '底图与参考图合计超过 18MB，请删除或压缩参考图后重试。' : '';
+    return bytes > limits().totalBytes ? `底图与参考图合计超过 ${limits().totalLabel}，请删除或压缩参考图后重试。` : '';
   };
 
   ns.addEditReferenceFiles = async (fileList) => {
@@ -75,8 +78,8 @@
       if (references().length >= maxReferences()) return '最多添加 15 张参考图（底图另占 1 张）';
       const error = ns.validateReferenceFile(file);
       if (error) return error;
-      if (!bytes || bytes > ns.constants.MAX_REFERENCE_IMAGE_BYTES) return '图片不能为空，单张不超过 5MB';
-      if (totalBytes() + bytes > ns.constants.MAX_REFERENCE_TOTAL_BYTES) return '参考图合计超过 18MB，还需为底图留出空间';
+      if (!bytes || bytes > limits().fileBytes) return `图片不能为空，单张不超过 ${limits().fileLabel}`;
+      if (totalBytes() + bytes > limits().totalBytes) return `参考图合计超过 ${limits().totalLabel}，还需为底图留出空间`;
       return '';
     };
     try {
@@ -86,12 +89,12 @@
         let error = checkFile(file);
         if (error) { rejected.push(`${name}：${error}`); continue; }
         try {
-          const value = String(await ns.referenceFileToDataUrl(file));
+          const item=ns.isDirectModel?.(ns.els?.editModel?.value) ? await ns.uploadDirectInput(file) : {value:String(await ns.referenceFileToDataUrl(file))};
+          if(!item.bytes)item.bytes=ns.estimateDataUrlBytes(item.value);
           if (!ns.isEditContextCurrent(context)) return;
-          error = checkFile(file, ns.estimateDataUrlBytes(value));
-          if (!error && !/^data:image\/(png|jpeg|webp);base64,/i.test(value)) error = '图片格式无效';
-          if (error) { rejected.push(`${name}：${error}`); continue; }
-          edit.referenceImages.push({ id: `${Date.now()}-${Math.random().toString(16).slice(2)}`, value, name });
+          error=checkFile(file,item.bytes);
+          if(error){rejected.push(`${name}：${error}`);continue;}
+          edit.referenceImages.push({id:`${Date.now()}-${Math.random().toString(16).slice(2)}`,...item,name:item.resized?`${name}（已缩至${item.width}×${item.height}）`:name});
           added += 1;
         } catch {
           if (!ns.isEditContextCurrent(context)) return;

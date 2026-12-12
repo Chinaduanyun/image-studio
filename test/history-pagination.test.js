@@ -40,7 +40,7 @@ async function withStore(logs, run) {
   process.env.DATA_DIR = dir;
   delete process.env.ADMIN_EMAIL;
   try {
-    saveDataStore(fixture(logs));
+    require('./auth-fixture.cjs').saveFixture(fixture(logs));
     return await run(dir);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
@@ -57,6 +57,12 @@ async function invoke(query = 'paged=1', token = 'owner') {
   await handleMe(req, res, url.pathname, url);
   return res;
 }
+
+test('both direct history APIs keep local reuse fields but omit provider execution IDs',async()=>{
+ for(const state of ['pending','settled','deleted'])await withStore([log('direct',{provider:'openai-direct',taskId:'openai_direct',settled:state!=='pending',status:state==='pending'?'processing':'completed',providerResponseId:'resp_PRIVATE',providerRequestId:'req_PRIVATE',executionDigest:'PRIVATE_DIGEST',executionSettings:{private:'PRIVATE_FIELD'},inputManifest:[{sha256:'PRIVATE_HASH'}],...(state==='deleted'?{assetsDeletedAt:'tombstone'}:{inputFiles:[{fileName:'direct_input_0.png',role:'base'}]})})],async()=>{
+  for(const query of ['','paged=1']){const response=await invoke(query);assert.equal(response.code,200);const text=JSON.stringify(response.json);assert.doesNotMatch(text,/resp_PRIVATE|req_PRIVATE|PRIVATE_DIGEST|PRIVATE_HASH|PRIVATE_FIELD/);const item=response.json.logs[0];assert.equal(item.taskId,'openai_direct');assert.equal(item.prompt,'full prompt direct');assert.equal(item.settings.background,undefined);if(state==='deleted')assert.equal(item.inputFiles.length,0);else assert.equal(item.inputFiles[0].role,'base');}
+ });
+});
 
 test('historyPage pages all >100 groups with complete batches and deterministic equal-time boundaries', () => {
   const data = fixture(manyLogs());

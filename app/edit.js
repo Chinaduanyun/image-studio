@@ -63,6 +63,7 @@
     if (!text) return false;
     if (/^data:image\//i.test(text)) return true;
     if (text.startsWith('/api/stored-images/')) return true;
+    if(/^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(text))return true;
     try {
       const origin = (typeof window !== 'undefined' && window.location && window.location.origin) || '';
       const parsed = new URL(text, (typeof window !== 'undefined' && window.location && window.location.href) || 'http://localhost/');
@@ -156,6 +157,10 @@
     displayHeight: 0,
     image: null,
     strokes: [],
+    maskStrokes: [],
+    markupStrokes: [], markupSourceUrl: '', markupImage: null,
+    mode: 'annotation',
+    maskErase: false,
     referenceImages: [],
     referencesLoading: false,
     imageLoading: false,
@@ -207,10 +212,14 @@
     try { window.localStorage.setItem(key, ns.els.editAnnotationText.value); } catch {}
   };
 
+  ns.getComposedEditPrompt = () => ns.buildEditPrompt(ns.els.editPrompt?.value || '', ns.els.editAnnotationText?.value || '',
+    !['mask','markup'].includes(ns.state.edit?.mode) && ns.els.editAppendToggle?.checked === true,
+    ns.state.edit?.referenceImages?.length || 0);
+
   ns.updateEditPromptStats = () => {
+    ns.updateEditParamsNote?.();
     if (!ns.els?.editPromptStats) return;
-    const composed = ns.buildEditPrompt(ns.els.editPrompt.value, ns.els.editAnnotationText.value,
-      ns.els.editAppendToggle.checked, ns.state.edit?.referenceImages?.length || 0);
+    const composed = ns.getComposedEditPrompt();
     const length = composed.length;
     ns.els.editPromptStats.textContent = length > 8000 ? `${length} 字（超出 8000）` : `${length} 字`;
   };
@@ -245,13 +254,17 @@
     } else {
       ratioText = raw;
     }
+    const priceElement = typeof document !== 'undefined' ? document.getElementById('editPriceTotal') : null;
+    if (priceElement) priceElement.textContent = '--';
     const parts = [ratioText, resolution];
     if (size && typeof ns.estimatePrice === 'function') {
-      const estimate = ns.estimatePrice({ size, resolution, n: 1 });
+      const estimate = ns.estimatePrice({ editor:true, model: ns.els.editModel?.value || ns.els.model.value, output_format: ns.els.editOutputFormat?.value || 'png', prompt: ns.getComposedEditPrompt(), size, resolution, n: 1 });
       if (estimate.ok) {
-        parts.push(estimate.isMaximum
-          ? `最高预扣 ${ns.formatMicros(estimate.unitMicros)}/张`
-          : `预计 ${ns.formatMicros(estimate.unitMicros)}/张`);
+        if (!priceElement) {
+          parts.push(estimate.detail || '');
+          parts.push(estimate.isStartingFloor ? `起价 ${ns.formatMicros(estimate.unitMicros)} · 上传后精确报价` : ns.formatMicros(estimate.unitMicros));
+        }
+        if (priceElement && hasImage && !estimate.pendingInputEstimate) priceElement.textContent = estimate.isConfigPrice ? ns.formatConfigPrice(estimate.totalMicros) : `${estimate.isMaximum ? '最高 ' : ''}${ns.formatMicros(estimate.totalMicros)}${estimate.isStartingFloor ? ' 起' : ''}`;
       }
     }
     ns.els.editParamsNote.textContent = parts.filter(Boolean).join(' · ');
@@ -266,12 +279,19 @@
       ns.els.editSubmitBtn.textContent = ns.state.edit?.referencesLoading || ns.state.edit?.imageLoading
         ? '正在读取图片...' : (locked ? '生成任务进行中...' : '生成修改图');
     }
-    for (const key of ['editUploadBtn', 'editUploadInput', 'editChangeImageBtn', 'editModel', 'editAspectRatio', 'editResolution', 'editPrompt', 'editAnnotationText', 'editAppendToggle']) {
+    for (const key of [...(ns.image26EditorFields || []), 'editUploadBtn', 'editUploadInput', 'editChangeImageBtn', 'editModel', 'editAspectRatio', 'editResolution', 'editPrompt', 'editAnnotationText', 'editAppendToggle']) {
       if (ns.els?.[key]) ns.els[key].disabled = locked;
     }
-    if (ns.els?.editUndoBtn) ns.els.editUndoBtn.disabled = locked || !ns.state.edit?.strokes?.length;
-    if (ns.els?.editClearBtn) ns.els.editClearBtn.disabled = locked || !ns.state.edit?.strokes?.length;
+    const strokeCount=ns.editStrokeList?.().length ?? ns.state.edit?.strokes?.length;
+    if (ns.els?.editUndoBtn) ns.els.editUndoBtn.disabled = locked || !strokeCount;
+    if (ns.els?.editClearBtn) {
+      const auxiliary = ns.state.edit?.mode;
+      const retained = ['mask', 'markup'].includes(auxiliary) && (ns.state.edit[`${auxiliary}Image`] || ns.state.edit[`${auxiliary}SourceUrl`]);
+      ns.els.editClearBtn.disabled = locked || (!strokeCount && !retained);
+    }
+    ns.updateEditMode?.();
     ns.updateEditReferenceControls?.();
+    ns.syncMobileLayout?.();
   };
 
   // ---- 载入图片 ----
@@ -298,11 +318,27 @@
     });
   };
   ns.loadEditImage = (url, kind) => ns.withEditableWorkspace(() => ns.loadPreparedEditImage(url, kind));
-  ns.loadPreparedEditImage = (url, kind) => {
+  ns.loadPreparedEditImage = (url, kind, staged) => {
     if (!ns.els?.editBaseCanvas || ns.isEditLocked()) return;
     if (ns.state.edit?.referenceImages?.length
       && !window.confirm('更换底图会清空当前标注和编辑参考图，继续吗？')) return;
     const context = ns.captureEditContext();
+    if(ns.isDirectModel?.(ns.els?.editModel?.value) && !staged && !/^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(url)){
+      context.edit.imageLoading=true;ns.updateEditControls();
+      return (async()=>{
+        try{
+          if(!ns.isEditableImageUrl(url))throw new Error('底图地址无效。');
+          const response=await fetch(url,{credentials:'same-origin',headers:ns.state.session?.token?{Authorization:`Bearer ${ns.state.session.token}`}:{},signal:AbortSignal.timeout(30000)});
+          if(!ns.isEditContextCurrent(context))return;
+          if(!response.ok)throw new Error('原图读取失败或无权限。');
+          const blob=await response.blob();
+          if(!ns.isEditContextCurrent(context))return;
+          const item=await ns.uploadDirectInput(blob,{epoch:context.epoch,token:context.token,email:ns.state.session?.user?.email});
+          if(!ns.isEditContextCurrent(context))return;
+          context.edit.imageLoading=false;ns.loadPreparedEditImage(item.value,kind,item);
+        }catch(error){if(ns.isEditContextCurrent(context)){context.edit.imageLoading=false;ns.updateEditControls();ns.setEditEmptyStatus(error.message,'error');}}
+      })();
+    }
     const hadReferences = Boolean(context.edit.referenceImages?.length);
     context.edit.imageLoading = true;
     ns.updateEditControls();
@@ -317,6 +353,7 @@
       const edit = ns.createEditState();
       edit.sourceUrl = url;
       edit.sourceKind = kind;
+      edit.normalizationNotice=staged?.resized?`原图${staged.originalWidth}×${staged.originalHeight}已等比缩至${staged.width}×${staged.height}`:'';
       edit.naturalWidth = image.naturalWidth || image.width;
       edit.naturalHeight = image.naturalHeight || image.height;
       edit.image = image;
@@ -364,6 +401,14 @@
     const context = ns.captureEditContext();
     context.edit.imageLoading = true;
     ns.updateEditControls();
+    if(ns.isDirectModel?.(ns.els?.editModel?.value)){
+      return ns.uploadDirectInput(file).then(item=>{
+        if(!ns.isEditContextCurrent(context))return;
+        context.edit.imageLoading=false;input.value='';ns.updateEditControls();
+        ns.loadPreparedEditImage(item.value,'upload',item);
+        if(item.resized)ns.setEditEmptyStatus(`已等比缩小至${item.width}×${item.height}，以处理后的图片为准。`,'ok');
+      }).catch(error=>{if(ns.isEditContextCurrent(context)){context.edit.imageLoading=false;ns.updateEditControls();ns.setEditEmptyStatus(error.message,'error');}});
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (!ns.isEditContextCurrent(context)) return;
@@ -391,7 +436,7 @@
     ns.els?.editChangeImageBtn?.classList.toggle('hidden', !hasImage);
     if (hasImage) {
       if (ns.els?.editSourceNote) {
-        ns.els.editSourceNote.textContent = `图 1 · 编辑底图 ${ns.state.edit.naturalWidth}×${ns.state.edit.naturalHeight} · ${ns.state.edit.sourceKind === 'upload' ? '本地上传' : '归档作品'}`;
+        ns.els.editSourceNote.textContent = `图 1 · 编辑底图 ${ns.state.edit.naturalWidth}×${ns.state.edit.naturalHeight} · ${ns.state.edit.sourceKind === 'upload' ? '本地上传' : '归档作品'}${ns.state.edit.normalizationNotice?' · '+ns.state.edit.normalizationNotice:''}`;
       }
       ns.renderEditToolbarState?.();
       ns.sizeEditCanvases?.();
@@ -451,10 +496,30 @@
     if (ns.isOfficialModel()) {
       settings.quality = ns.els.quality.value;
       settings.output_format = ns.els.outputFormat.value;
+      if (ns.isDirectModel?.()) settings.background = ns.els.background?.value || 'auto';
       if (ns.els.outputFormat.value !== 'png') settings.output_compression = Number(ns.els.outputCompression.value);
     }
     settings.image_urls = [dataUrl, ...(ns.state.edit?.referenceImages || []).map((item) => item.value)];
-    return settings;
+    return ns.extendImageSettings?.(settings, true) || settings;
+  };
+
+  ns.resolveDirectEditOriginal = async () => {
+    const edit=ns.state.edit,source=edit?.sourceUrl;
+    const epoch=ns.state.accountEpoch,token=ns.state.session?.token,email=ns.state.session?.user?.email;
+    const current=()=>edit===ns.state.edit && source===edit?.sourceUrl && epoch===ns.state.accountEpoch && token===ns.state.session?.token && email===ns.state.session?.user?.email && !ns.isWorkspaceReadOnly?.();
+    if(!current())throw new Error('编辑上下文已变化，请重试。');
+    if(typeof source==='string' && source.startsWith('data:image/'))return source;
+    if(typeof source==='string' && /^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(source))return source;
+    if(typeof source!=='string' || !/^\/api\/stored-images\/[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp)$/.test(source))throw new Error('底图地址无效，只允许当前账号的已保存作品。');
+    const response=await fetch(source,{cache:'no-store',credentials:'same-origin',headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.timeout(20000)});
+    if(!current())throw new Error('账号或编辑草稿已变化，已取消读取。');
+    if(!response.ok)throw new Error('原图读取失败或已无访问权限。');
+    const blob=await response.blob();
+    if(!current())throw new Error('账号或编辑草稿已变化，已取消读取。');
+    if(!/^image\/(png|jpeg|webp)$/.test(blob.type) || blob.size>(ns.getReferenceLimits?.().fileBytes ?? ns.constants.MAX_REFERENCE_IMAGE_BYTES))throw new Error(`原图超过${ns.getReferenceLimits?.().fileLabel || '5MB'}或格式不支持；不会静默压缩或改写原图。`);
+    const dataUrl=await ns.referenceFileToDataUrl(blob);
+    if(!current())throw new Error('账号或编辑草稿已变化，已取消读取。');
+    return dataUrl;
   };
 
   ns.handleEditSubmit = async () => {
@@ -469,35 +534,73 @@
     if (ns.isEditLocked()) return ns.setEditStatus('图片还在读取中，请稍候再提交。', 'error');
     if (!ns.editHasImage()) return ns.setEditStatus('请先上传或选择一张图片。', 'error');
     ns.syncGlobalModelFromEdit();
+    const markupMode=ns.state.edit?.mode==='markup';
+    if(markupMode && ns.els.editUseResponses?.checked) return ns.setEditStatus('原生标注不能使用 Responses API（Luna），请取消勾选；图层已保留。','error');
+    const maskMode=ns.state.edit?.mode==='mask';
+    if (markupMode && !ns.isImage26?.(ns.els.model.value)) return ns.setEditStatus('原生标注仅支持 2.6。','error');
+    if (!markupMode && (ns.state.edit.markupStrokes?.length || ns.state.edit.markupSourceUrl)) return ns.setEditStatus('原生标注仍有内容，请切回或显式清除；不会丢弃图层。','error');
+    if (markupMode && (ns.state.edit.strokes?.length || ns.state.edit.maskStrokes?.length || ns.state.edit.maskSourceUrl)) return ns.setEditStatus('普通标注或蒙版仍有内容，请先明确处理；不会自动替换。','error');
+    if(maskMode && !ns.isDirectModel?.())return ns.setEditStatus('局部重绘目前仅支持官方模型，请选择Flare或Sunburst。','error');
+    if(maskMode && ns.state.edit?.strokes?.length)return ns.setEditStatus('底图仍有标注笔迹，请先切回标注修改并清除；不会忽略标注或把它合入底图。','error');
+    if(!maskMode && (ns.state.edit?.maskStrokes?.length||ns.state.edit?.maskSourceUrl))return ns.setEditStatus('当前有局部重绘选区，请切回局部重绘提交，或先清除选区；不会忽略蒙版。','error');
 
-    const referenceCount = ns.state.edit.referenceImages.length;
-    const userPrompt = ns.buildEditPrompt(ns.els.editPrompt.value, ns.els.editAnnotationText.value, ns.els.editAppendToggle.checked);
+    const appendAnnotation=!maskMode && !markupMode && ns.els.editAppendToggle.checked;
+    const userPrompt = ns.buildEditPrompt(ns.els.editPrompt.value, ns.els.editAnnotationText.value, appendAnnotation);
     if (!userPrompt) return ns.setEditStatus('请先输入修改说明。', 'error');
-    const composedPrompt = ns.buildEditPrompt(ns.els.editPrompt.value, ns.els.editAnnotationText.value,
-      ns.els.editAppendToggle.checked, referenceCount);
+    const composedPrompt = ns.getComposedEditPrompt();
     const check = ns.validateEditPrompt(composedPrompt);
     if (!check.ok) return ns.setEditStatus(check.error, 'error');
 
     const size = ns.resolveEditAspectRatio();
     const resolution = ns.getEditResolution();
-    const estimate = ns.estimatePrice({ size, resolution, n: 1 });
+    const estimate = ns.estimatePrice({ editor:true, model: ns.els.editModel?.value || ns.els.model.value, output_format: ns.els.editOutputFormat?.value || 'png', prompt: ns.getComposedEditPrompt(), size, resolution, n: 1 });
     if (!estimate.ok) return ns.setEditStatus(`无法生成：${estimate.error || '价格配置异常。'}`, 'error');
 
     let composed;
+    const submitEpoch=ns.state.accountEpoch,submitToken=ns.state.session?.token,submitEdit=ns.state.edit;
+    const submitRevision=ns.getWorkspaceDraftRevision?.(),submitModel=ns.els.model.value;
     try {
-      ns.setEditStatus('正在合成标注图...', 'loading');
-      composed = ns.composeEditedImage();
+      ns.setEditStatus(maskMode?'正在准备局部重绘…':submitEdit.strokes?.length?'正在合成标注图…':'正在读取原始底图…','loading');
+      if(ns.isDirectModel?.()){submitEdit.imageLoading=true;ns.updateEditControls();}
+      if(markupMode){
+        const blobs=await ns.exportMarkupBlobs();
+        const account={epoch:submitEpoch,token:submitToken,email:ns.state.session?.user?.email};
+        const base=await ns.uploadDirectInput(blobs.base,account);
+        if(!ns.isEditContextCurrent({edit:submitEdit,epoch:submitEpoch,token:submitToken}))return;
+        const markup=await ns.uploadDirectInput(blobs.markup,account,'markup');
+        composed={dataUrl:base.value,markupToken:markup.token};
+      }else if(maskMode){
+        submitEdit.imageLoading=true;ns.updateEditControls();
+        const blobs=await ns.exportMaskBlobs();
+        const context={edit:submitEdit,epoch:submitEpoch,token:submitToken};
+        if(!ns.isEditContextCurrent(context))return;
+        const account={epoch:submitEpoch,token:submitToken,email:ns.state.session?.user?.email};
+        const base=await ns.uploadDirectInput(blobs.base,account);
+        if(!ns.isEditContextCurrent({edit:submitEdit,epoch:submitEpoch,token:submitToken}))return;
+        const mask=await ns.uploadDirectInput(blobs.mask,account);
+        composed={dataUrl:base.value,maskToken:mask.token};
+      }else if(ns.isDirectModel?.() && submitEdit.strokes?.length){
+        submitEdit.imageLoading=true;ns.updateEditControls();
+        const blob=await ns.exportAnnotationBlob();
+        if(!ns.isEditContextCurrent({edit:submitEdit,epoch:submitEpoch,token:submitToken}))return;
+        const input=await ns.uploadDirectInput(blob,{epoch:submitEpoch,token:submitToken,email:ns.state.session?.user?.email});
+        composed={dataUrl:input.value};
+      }else composed=ns.isDirectModel?.() ? {dataUrl:await ns.resolveDirectEditOriginal()} : ns.composeEditedImage();
     } catch (error) {
-      return ns.setEditStatus(error?.message || '标注图合成失败。', 'error');
-    }
+      if(submitEdit===ns.state.edit && submitEpoch===ns.state.accountEpoch)return ns.setEditStatus(error?.message || '标注图合成失败。', 'error');
+      return;
+    }finally{if(submitEdit===ns.state.edit && submitEpoch===ns.state.accountEpoch){submitEdit.imageLoading=false;ns.updateEditControls();}}
+    if(submitEpoch!==ns.state.accountEpoch || submitToken!==ns.state.session?.token || submitEdit!==ns.state.edit || submitRevision!==ns.getWorkspaceDraftRevision?.() || submitModel!==ns.els.model.value || ns.isWorkspaceReadOnly?.() || ns.state.isBusy)return;
     const settings = ns.getEditSettings(composed.dataUrl, check.prompt);
+    if(composed.maskToken)settings.mask_input=composed.maskToken;
+    if(composed.markupToken)settings.markup_input=composed.markupToken;
     const imageError = ns.validateEditImagePayload(settings.image_urls);
     if (imageError) return ns.setEditStatus(imageError, 'error');
     if (ns.estimateRequestBodyBytes(settings) > ns.MAX_UPSTREAM_BODY_BYTES) {
       return ns.setEditStatus('请求体超过 24MB 上限，请减少参考图或先压缩图片。', 'error');
     }
     const costLabel = estimate.isMaximum ? `最高预扣 ${ns.formatMicros(estimate.unitMicros)}` : `预计 ${ns.formatMicros(estimate.unitMicros)}`;
-    if (!ns.state.publicConfig?.features?.hybridImages && !window.confirm(`修改 1 张（${size} · ${resolution}），${costLabel}。继续？`)) {
+    if (!ns.isImage26?.(settings.model) && !ns.state.publicConfig?.features?.hybridImages && !window.confirm(`修改 1 张（${size} · ${resolution}），${costLabel}。继续？`)) {
       ns.setEditStatus('已取消提交。');
       return;
     }
@@ -513,6 +616,15 @@
 
   // ---- 初始化与事件绑定 ----
   ns.initEditPanel = () => {
+    // Reveal optional references when asynchronous paste/upload feedback arrives.
+    const setReferenceStatus = ns.setEditReferenceStatus;
+    ns.setEditReferenceStatus = (message, type = '') => {
+      if (message) {
+        const disclosure = ns.els?.editReferenceStatus?.closest('details');
+        if (disclosure) disclosure.open = true;
+      }
+      return setReferenceStatus?.(message, type);
+    };
     ns.resetEditState();
     // 编辑面板模型下拉与全局模型同选项、同当前值。
     if (ns.els?.editModel && ns.els?.model) {
@@ -520,6 +632,8 @@
         const clone = document.createElement('option');
         clone.value = option.value;
         clone.textContent = option.textContent;
+        clone.disabled = option.disabled;
+        clone.hidden = option.hidden;
         return clone;
       });
       ns.els.editModel.replaceChildren(...options);
@@ -537,6 +651,14 @@
 
   ns.bindEditEvents = () => {
     ns.bindEditReferenceEvents?.();
+    document.getElementById('editMode')?.addEventListener('change',event=>{
+      if(ns.isEditLocked())return ns.updateEditMode?.();
+      ns.state.edit.mode=event.target.value;ns.updateEditControls();ns.updateEditPromptStats();ns.redrawEditAnnotations?.();ns.saveWorkspaceDraft?.();
+    });
+    document.getElementById('editMaskEraseBtn')?.addEventListener('click',()=>{
+      if(ns.isEditLocked())return;
+      ns.state.edit.maskErase=!ns.state.edit.maskErase;ns.updateEditMode?.();ns.saveWorkspaceDraft?.();
+    });
     ns.els?.editUploadBtn?.addEventListener('click', () => ns.els.editUploadInput?.click());
     ns.els?.editChangeImageBtn?.addEventListener('click', () => ns.els.editUploadInput?.click());
     ns.els?.editUploadInput?.addEventListener('change', ns.handleEditUpload);
@@ -568,6 +690,7 @@
     });
     ns.els?.model?.addEventListener('change', () => {
       ns.syncEditModelFromGlobal();
+      ns.updateEditControls();
       ns.updateEditParamsNote();
     });
     ns.els?.editAspectRatio?.addEventListener('change', ns.updateEditParamsNote);

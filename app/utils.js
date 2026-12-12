@@ -97,7 +97,7 @@
     let json = null;
     try { json = JSON.parse(text); } catch {}
     const result = { ok: response.ok, status: response.status, text, json };
-    if (response.status === 401 && path !== '/api/auth/login' && requestToken && requestToken === ns.state.session?.token) {
+    if (response.status === 401 && !(json?.error?.code === 'REAUTH_FAILED' && ['/api/auth/issue', '/api/auth/change'].includes(path)) && path !== '/api/auth/login' && requestToken && requestToken === ns.state.session?.token) {
       ns.resetAccountRuntime?.();
       ns.clearStoredSession(requestToken);
       ns.state.session = null;

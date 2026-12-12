@@ -18,6 +18,8 @@
     ns.setSelectValue(ns.els.imageCount, settings.n || settings.imageCount);
     ns.setSelectValue(ns.els.quality, settings.quality);
     ns.setSelectValue(ns.els.outputFormat, settings.output_format || settings.outputFormat);
+    if (ns.els.background) ns.setSelectValue(ns.els.background, settings.background || 'auto');
+    if (ns.els.useResponses) ns.els.useResponses.checked = settings.use_responses === true;
     if (settings.output_compression !== undefined) ns.els.outputCompression.value = String(settings.output_compression);
     ns.updatePromptStats();
     ns.updateModelUi();
@@ -78,7 +80,7 @@
   }
   function createImage(child, index, thumb) {
     const img = document.createElement('img');
-    img.src = child.imageUrl;
+    img.src = child.mediaPreview || child.imageUrl;
     img.alt = `生成的图片 ${index + 1}`;
     img.loading = index > 0 ? 'lazy' : 'eager';
     img.decoding = 'async';
@@ -104,7 +106,7 @@
       retry.dataset.retryImage = child.imageUrl;
       retry.textContent = '重试加载';
       actions.append(retry);
-      if (ns.isSafeLinkUrl(child.imageUrl)) {
+      if (ns.isSafeLinkUrl(child.imageUrl) && ns.isEditableMedia?.(child.imageUrl) !== false) {
         const open = document.createElement('a');
         open.className = 'button-link secondary compact';
         open.href = child.imageUrl;
@@ -119,6 +121,9 @@
     return img;
   }
   ns.createResultItem = (child, index, settings = {}) => {
+    const file = ns.state.result?.imageFiles?.find(file => file.url === child.imageUrl) || {url:child.imageUrl};
+    const editable = ns.isEditableMedia?.(file) !== false;
+    if (!editable) child = {...child, mediaPreview: file.previewUrl || `/api/stored-images/thumb/${encodeURIComponent((file.fileName || child.imageUrl.split('/').pop()))}`};
     const figure = document.createElement('figure');
     figure.className = 'result-image-card';
     figure.dataset.slotIndex = String(index);
@@ -148,7 +153,14 @@
         downloadLink.href = child.imageUrl;
         downloadLink.download = `imagegen-${ns.state.result?.batchId || ns.state.result?.taskId || 'result'}-${index + 1}`;
         downloadLink.textContent = '下载';
-        caption.append(openLink, downloadLink);
+        if (editable) caption.append(openLink);
+        caption.append(downloadLink);
+        if (file.format === 'gif' || /\.gif$/i.test(child.imageUrl)) {
+          const play = document.createElement('button'); play.type='button'; play.className='secondary compact'; play.textContent='播放动画';
+          let playing=false;
+          play.addEventListener('click',()=>{playing=!playing;thumb.querySelector('img').src=playing?child.imageUrl:child.mediaPreview;play.textContent=playing?'停止动画':'播放动画';});
+          caption.append(play);
+        }
       }
       const copyBtn = document.createElement('button');
       copyBtn.className = 'secondary compact';
@@ -160,12 +172,14 @@
       referenceBtn.type = 'button';
       referenceBtn.dataset.referenceUrl = child.imageUrl;
       referenceBtn.textContent = '作为参考图';
+      referenceBtn.disabled = !editable;
+      if (!editable) referenceBtn.title = 'GIF / SVG 不可作为静态输入；不会自动展平。';
       // 「编辑此图」跳编辑 Tab；仅同源已归档图可编辑，跨域远程图会污染 canvas，置灰提示。
       const editBtn = document.createElement('button');
       editBtn.className = 'secondary compact';
       editBtn.type = 'button';
       editBtn.textContent = '编辑此图';
-      if (ns.isEditableImageUrl?.(child.imageUrl)) {
+      if (editable && ns.isEditableImageUrl?.(child.imageUrl)) {
         editBtn.dataset.editUrl = child.imageUrl;
       } else {
         editBtn.disabled = true;
@@ -314,8 +328,14 @@
         thumb.querySelector('.image-error-state')?.remove();
         thumb.classList.remove('has-image-error', 'is-loaded');
         thumb.classList.add('is-loading');
-        const retryUrl = `${target.dataset.retryImage}${target.dataset.retryImage.includes('?') ? '&' : '?'}retry=${Date.now()}`;
-        oldImage.replaceWith(createImage({ imageUrl: retryUrl }, Number(card.dataset.slotIndex) || 0, thumb));
+        const originalUrl = target.dataset.retryImage;
+        const file = ns.state.result?.imageFiles?.find(item => item.url === originalUrl) || { url: originalUrl };
+        const preview = ns.isEditableMedia?.(file) === false
+          ? file.previewUrl || ns.storedImageThumbnailUrl?.(originalUrl)
+          : originalUrl;
+        if (!preview) return;
+        const retryUrl = `${preview}${preview.includes('?') ? '&' : '?'}retry=${Date.now()}`;
+        oldImage.replaceWith(createImage({ imageUrl: originalUrl, mediaPreview: retryUrl }, Number(card.dataset.slotIndex) || 0, thumb));
       }
     }
   };
@@ -327,14 +347,15 @@
     if (urls.length < 2) return ns.setStatus('当前结果不足 2 张成功图片，无需打包。', 'error');
     await ns.downloadImagesAsZip(result.batchId || result.taskId || 'result', urls);
   };
-  ns.reuseCurrentResult = () => ns.applyResultToForm(ns.state.result);
+  ns.reuseCurrentResult = () => ns.copyRequestToDraft ? ns.copyRequestToDraft(ns.state.result) : ns.applyResultToForm(ns.state.result);
   ns.useAllCurrentResultsAsReference = async () => {
-    const urls = ns.state.result?.imageUrls || [];
+    const urls = (ns.state.result?.imageUrls || []).filter(url => ns.isEditableMedia?.(url) !== false);
     if (!urls.length) return ns.setReferenceStatus('当前没有可加入参考图的成功结果。', 'error');
     await ns.addReferenceUrls(urls, '生成结果');
   };
   ns.regenerateCurrentResult = async () => {
     if (ns.hasPendingGeneration()) return ns.setStatus('当前任务尚未安全结束，不能创建新的付费请求。请先刷新状态。', 'error');
+    if (ns.copyRequestToDraft) { await ns.copyRequestToDraft(ns.state.result); return; }
     if (!ns.applyResultToForm(ns.state.result)) return;
     const estimate = ns.estimatePrice();
     if (!estimate.ok) return ns.setStatus(`无法再次生成：${estimate.error || '价格配置异常。'}`, 'error');

@@ -109,6 +109,68 @@
         </ol>
       </details>`;
   }
+  // Pure geometry: stable leftmost tie breaking, chronological input order.
+  ns.historyMasonryGeometry = (heights, width, columns, gap = 12) => {
+    const columnWidth = (width - gap * (columns - 1)) / columns;
+    const bottoms = Array(columns).fill(0);
+    const positions = heights.map(height => {
+      const column = bottoms.indexOf(Math.min(...bottoms));
+      const top = bottoms[column];
+      bottoms[column] = top + height + gap;
+      return { left: column * (columnWidth + gap), top, width: columnWidth };
+    });
+    return { positions, height: heights.length ? Math.max(...bottoms) - gap : 0 };
+  };
+  const validDimensions = (w, h) => Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 && w <= 100000 && h <= 100000;
+  ns.historyCoverRatio = (log, image) => {
+    const cover = !log.assetsDeleted && log.imageUrls?.[0];
+    const file = cover && log.imageFiles?.find(file => file.url === cover);
+    if (file && validDimensions(file.width, file.height)) return file.width / file.height;
+    if (cover && image && validDimensions(image.naturalWidth, image.naturalHeight)) return image.naturalWidth / image.naturalHeight;
+    const match = String(log.settings?.size || '').match(/^(\d+):(\d+)$/);
+    return match && validDimensions(+match[1], +match[2]) ? +match[1] / +match[2] : 1;
+  };
+  let masonryFrame = null, masonryList = null, masonryObserver = null;
+  ns.scheduleHistoryMasonry = () => {
+    if (masonryFrame !== null || !window.requestAnimationFrame) return;
+    masonryFrame = window.requestAnimationFrame(() => {
+      masonryFrame = null;
+      const list = ns.els.myLogsList;
+      const width = list?.getBoundingClientRect?.().width;
+      if (!width || !list.getClientRects().length) return;
+      const rows = [...list.children].filter(row => row.classList.contains('history-row'));
+      if (!rows.length) { list.classList.remove('history-masonry'); list.style.height = ''; return; }
+      if (masonryList !== list) {
+        masonryObserver?.disconnect(); masonryList = list;
+        list.addEventListener('load', ns.scheduleHistoryMasonry, true);
+        list.addEventListener('error', ns.scheduleHistoryMasonry, true);
+        if (typeof ResizeObserver === 'function') {
+          let previousWidth = width;
+          masonryObserver = new ResizeObserver(entries => {
+            const next = entries[0]?.contentRect.width;
+            if (next > 0 && next !== previousWidth) { previousWidth = next; ns.scheduleHistoryMasonry(); }
+          });
+          masonryObserver.observe(list);
+        }
+      }
+      const columns = width < 600 ? 2 : width < 1000 ? 3 : 4, gap = 12;
+      const columnWidth = (width - gap * (columns - 1)) / columns;
+      for (const row of rows) {
+        const log = ns.findHistoryLog(row.dataset.logId);
+        const ratio = log ? ns.historyCoverRatio(log, row.querySelector('img')) : 1;
+        const media = row.querySelector('.history-images, .history-empty');
+        if (media) media.style.aspectRatio = String(ratio);
+        row.style.width = `${columnWidth}px`;
+      }
+      const geometry = ns.historyMasonryGeometry(rows.map(row => row.getBoundingClientRect().height), width, columns, gap);
+      geometry.positions.forEach((position, index) => {
+        rows[index].style.left = `${position.left}px`; rows[index].style.top = `${position.top}px`;
+      });
+      list.style.height = `${geometry.height}px`; list.classList.add('history-masonry');
+    });
+  };
+  window.addEventListener?.('resize', ns.scheduleHistoryMasonry);
+
   function renderHistoryImages(imageUrls) {
     if (!imageUrls.length) return '<div class="history-empty">暂无成功图片</div>';
     const url = imageUrls[0], thumb = ns.storedImageThumbnailUrl?.(url);
@@ -151,16 +213,19 @@
       else [...list.querySelectorAll('[data-history-action]')].find(button => button.dataset.historyAction === focusAction && button.dataset.logId === focusId)?.focus({ preventScroll: true });
     }
     ns.syncHistoryDetail?.();
+    ns.scheduleHistoryMasonry();
   }
 
   ns.renderMyLogs = (logs = null) => {
     if (Array.isArray(logs)) ns.state.myLogs = logs;
     const filtered = ns.getFilteredMyLogs();
     if (!ns.state.myLogs.some(isHistoryWork)) {
+      ns.scheduleHistoryMasonry();
       ns.els.myLogsList.innerHTML = '<div class="list-state">暂无作品。生成图片后会出现在这里。<span>可搜索全部历史作品。</span></div>';
       return;
     }
     if (!filtered.length) {
+      ns.scheduleHistoryMasonry();
       ns.els.myLogsList.innerHTML = '<div class="list-state">没有匹配的作品。<span>可搜索 Batch ID、Task ID、提示词或模型。</span></div>';
       return;
     }
@@ -168,30 +233,27 @@
     reconcileCards(filtered.map((log) => {
       const imageUrls = !log.assetsDeleted && Array.isArray(log.imageUrls) ? log.imageUrls : [];
       const referenceText = ns.referenceText(log);
+      const hasEditableImage = imageUrls.some(url => ns.isEditableMedia?.((log.imageFiles || []).find(file => file.url === url) || url) !== false);
       const status = ns.classifyLogStatus(log.status);
       const canReuse = (log.type === 'generation' || log.kind === 'batch' || log.kind === 'task') && log.id;
       const billing = log.aggregateBilling || log.aggregate_billing || log.billing || log;
       const childrenSettled = !logChildren(log).length || logChildren(log).every((child) => (child.billing || child).settled === true);
       const canDelete = canReuse && ['completed', 'partial', 'failed'].includes(status.group) && billing.settled === true && childrenSettled;
-      const standaloneUnknown = log.status === 'submission_unknown'
-        && log.kind !== 'batch' && !log.batchId && !log.batch_id && !logChildren(log).length;
-      const canHide = canDelete || (canReuse && standaloneUnknown);
       const deleteBlocker = status.group === 'attention'
-        ? '批次或其他需关注的记录暂不能隐藏，请联系管理员核查。独立的提交状态未知记录可隐藏，不退款并保留管理员记录。'
+        ? '任务状态尚未确认，暂不能删除，请联系管理员核查。'
         : status.group === 'active'
-          ? '任务仍在执行，不能隐藏。请等待任务结束或刷新状态。'
+          ? '任务仍在执行，不能删除。请等待任务结束或刷新状态。'
           : billing.settled !== true || !childrenSettled
-            ? '账务尚未结清，不能隐藏。隐藏不会取消任务或退款。'
-            : '此记录当前不能隐藏。';
+            ? '账务尚未结清，暂不能删除。删除不会退款。'
+            : '此记录当前不能删除。';
       const actions = canReuse ? `
         <div class="history-card-actions">
           <button class="secondary compact" type="button" data-history-action="reuse" data-log-id="${ns.escapeHtml(log.id)}">复用</button>
           <button class="secondary compact" type="button" data-history-action="regenerate" data-log-id="${ns.escapeHtml(log.id)}" ${status.group === 'active' || status.group === 'attention' ? 'disabled title="任务尚未安全结束"' : ''}>再生成</button>
-          ${imageUrls.length ? `<button class="secondary compact" type="button" data-history-action="reference" data-log-id="${ns.escapeHtml(log.id)}">图片作参考</button>` : ''}
-          ${imageUrls.length ? `<button class="secondary compact" type="button" data-history-action="edit" data-log-id="${ns.escapeHtml(log.id)}">编辑此图</button>` : ''}
+          ${hasEditableImage ? `<button class="secondary compact" type="button" data-history-action="reference" data-log-id="${ns.escapeHtml(log.id)}">图片作参考</button>` : ''}
+          ${hasEditableImage ? `<button class="secondary compact" type="button" data-history-action="edit" data-log-id="${ns.escapeHtml(log.id)}">编辑此图</button>` : ''}
           ${imageUrls.length >= 2 ? `<button class="secondary compact" type="button" data-history-action="download-zip" data-log-id="${ns.escapeHtml(log.id)}">打包下载</button>` : ''}
-          ${canDelete ? `<button class="secondary compact danger-button" type="button" data-history-action="delete-assets" data-log-id="${ns.escapeHtml(log.id)}">永久删除图片</button>` : ''}
-          ${canHide ? `<button class="secondary compact danger-button history-delete-btn" type="button" data-history-action="delete" data-log-id="${ns.escapeHtml(log.id)}">隐藏作品</button>` : `<button class="secondary compact history-delete-btn" type="button" disabled title="${ns.escapeHtml(deleteBlocker)}">不可隐藏</button>`}
+          ${canDelete ? `<button class="secondary compact danger-button history-delete-btn" type="button" data-history-action="delete" data-log-id="${ns.escapeHtml(log.id)}">删除图片</button>` : `<button class="secondary compact history-delete-btn" type="button" disabled title="${ns.escapeHtml(deleteBlocker)}">删除图片</button>`}
         </div>` : '';
       const html = `
         <article class="history-row" data-log-id="${ns.escapeHtml(log.id)}" data-image-urls="${ns.escapeHtml(JSON.stringify(log.assetsDeleted ? [] : imageUrls))}">
@@ -230,6 +292,8 @@
     ns.setSelectValue(ns.els.imageCount, log.requestedImageCount || log.requestedCount || settings.n);
     ns.setSelectValue(ns.els.quality, settings.quality);
     ns.setSelectValue(ns.els.outputFormat, settings.output_format);
+    if (ns.els.background) ns.setSelectValue(ns.els.background, settings.background || 'auto');
+    if (ns.els.useResponses) ns.els.useResponses.checked = settings.use_responses === true;
     if (settings.output_compression !== undefined) ns.els.outputCompression.value = String(settings.output_compression);
     ns.updatePromptStats();
     ns.updateModelUi();
@@ -252,6 +316,7 @@
   }
   ns.getHistoryPageState = () => ({ ...page, generation });
   ns.resetHistoryLibrary = () => {
+    if (masonryFrame !== null) { window.cancelAnimationFrame?.(masonryFrame); masonryFrame = null; }
     queryGeneration++; generation++; request?.controller.abort(); request = null;
     window.clearTimeout(refreshTimer); refreshTimer = null;
     page = { status: 'idle', nextCursor: null, hasMore: false, total: 0, dirty: false, error: '' };
@@ -338,6 +403,7 @@
       }, { rootMargin: '500px' });
       sentinelObserver.observe(control('historyPageSentinel'));
     }
+    ns.scheduleHistoryMasonry();
     return ns.ensureHistoryLibrary();
   };
   ns.markHistoryDirty = () => {
@@ -387,13 +453,13 @@
 
   ns.deleteHistoryLog = async (logId) => {
     if (!logId) return;
-    const ok = window.confirm('确认隐藏这条作品吗？\n\n隐藏作品不会取消任务或退款；提交状态未知的独立作品也可隐藏，仍需管理员核查。管理员记录会保留用于审计和余额对账；参考图和成品不会因隐藏而删除。');
+    const ok = window.confirm('确认删除这条作品的图片及参考图吗？\n\n删除后不可恢复，作品将从你的作品库移除；不会退款。');
     if (!ok) return;
     const epoch = ns.state.accountEpoch, token = ns.state.session?.token, mutationQueryGeneration = queryGeneration;
-    const result = await ns.requestJson(`/api/me/logs/${encodeURIComponent(logId)}`, { method: 'DELETE' });
+    const result = await ns.requestJson(`/api/me/logs/${encodeURIComponent(logId)}/assets`, { method: 'DELETE',headers:{'X-Confirm-Delete':'permanent','X-Delete-Work':'true'} });
     if (!ns.isAccountContextCurrent(epoch, token)) return;
-    if (!result.ok) return ns.setStatus(ns.getErrorMessage(result, '隐藏作品失败。执行中、批次未知或其他未结算任务不能隐藏；独立的提交状态未知作品除外。'), 'error');
-    ns.setStatus('作品已从个人作品库隐藏，账本记录仍保留。', 'ok');
+    if (!result.ok) return ns.setStatus(ns.getErrorMessage(result, '删除失败。任务进行中、状态未确认或账务未结清时不能删除，请稍后重试。'), 'error');
+    ns.setStatus('图片已删除，作品已从作品库移除。', 'ok');
     removeHistoryItem(logId, false, mutationQueryGeneration);
   };
 
@@ -438,7 +504,7 @@
     if (action === 'delete') return ns.deleteHistoryLog(logId);
     if (!log) return;
     ns.invalidateWorkspaceDraftOperation?.();
-    if (action === 'reuse') return applyHistoryLogToForm(log);
+    if (action === 'reuse') return ns.copyRequestToDraft ? ns.copyRequestToDraft(log) : applyHistoryLogToForm(log);
     if (action === 'reference') return ns.addReferenceUrls(log.imageUrls || [], '历史作品');
     if (action === 'edit') {
       // 一条记录可能有多张图，取第一张同源已归档（可编辑）的载入；都不可编辑则提示。
@@ -448,6 +514,7 @@
     }
     if (action === 'download-zip') return ns.downloadImagesAsZip(log.batchId || log.batch_id || log.taskId || log.task_id || log.id, log.imageUrls || []);
     if (action === 'regenerate') {
+      if (ns.copyRequestToDraft) { await ns.copyRequestToDraft(log); return; }
       if (ns.hasPendingGeneration()) return ns.setStatus('当前任务尚未安全结束，不能创建新的付费请求。请先刷新当前任务。', 'error');
       const epoch = ns.state.accountEpoch, token = ns.state.session?.token;
       if (!await applyHistoryLogToForm(log) || !ns.isAccountContextCurrent(epoch, token)) return;

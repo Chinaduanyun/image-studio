@@ -1,3 +1,4 @@
+process.env.APP_ORIGIN = 'http://localhost';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -32,7 +33,7 @@ async function withDataDir(run) {
 function request(method, body, token) {
   const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
   req.method = method;
-  req.headers = token ? { authorization: `Bearer ${token}` } : {};
+  req.headers = { origin: 'http://localhost', ...(token ? { authorization: `Bearer ${token}` } : {}) };
   return req;
 }
 
@@ -57,6 +58,8 @@ test('login session creation preserves a concurrent billing mutation', { concurr
   await withDataDir(async () => {
     const data = emptyStore();
     data.users['user@example.com'] = { email: 'user@example.com', active: true, balanceMicros: 100 };
+    require('./auth-fixture.cjs').prepare(data);
+    data.users['user@example.com'].passwordCredential = await require('../lib/passwords').hashPassword('fixture login password');
     saveDataStore(data);
 
     let releaseBilling;
@@ -68,7 +71,7 @@ test('login session creation preserves a concurrent billing mutation', { concurr
     });
 
     const res = responseCapture();
-    const login = handleLogin(request('POST', { email: 'user@example.com' }), res);
+    const login = handleLogin(request('POST', { email: 'user@example.com', password: 'fixture login password' }), res);
     await new Promise((resolve) => setImmediate(resolve));
     releaseBilling();
     await Promise.all([billing, login]);
@@ -86,7 +89,7 @@ test('generation precharge persists the complete immutable pricing snapshot', { 
     const data = emptyStore();
     data.users['user@example.com'] = { email: 'user@example.com', active: true, balanceMicros: 10000000 };
     data.sessions.userToken = futureSession('user@example.com');
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const originalRequest = https.request;
     https.request = (options, callback) => {
@@ -148,7 +151,7 @@ test('admin balance adjustment uses latest balance after concurrent billing', { 
     data.users['admin@example.com'] = { email: 'admin@example.com', active: true, isAdmin: true, balanceMicros: 0 };
     data.users['user@example.com'] = { email: 'user@example.com', active: true, balanceMicros: 100 };
     data.sessions.adminToken = futureSession('admin@example.com');
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     let releaseBilling;
     const billingCanFinish = new Promise((resolve) => { releaseBilling = resolve; });
@@ -187,7 +190,7 @@ test('admin PATCH direct balance overwrite records an auditable balance_adjustme
     data.users['admin@example.com'] = { email: 'admin@example.com', active: true, isAdmin: true, balanceMicros: 0 };
     data.users['user@example.com'] = { email: 'user@example.com', active: true, balanceMicros: 500 };
     data.sessions.adminToken = futureSession('admin@example.com');
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const res = responseCapture();
     await handleAdmin(
@@ -217,7 +220,7 @@ test('admin balance inputs reject non-safe-integer amounts without touching the 
     data.users['admin@example.com'] = { email: 'admin@example.com', active: true, isAdmin: true, balanceMicros: 0 };
     data.users['user@example.com'] = { email: 'user@example.com', active: true, balanceMicros: 500 };
     data.sessions.adminToken = futureSession('admin@example.com');
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const balancePath = '/api/admin/users/user%40example.com/balance';
     for (const badBody of [{ deltaMicros: 'abc' }, { deltaMicros: 1.5 }, { deltaMicros: 9e18 }, { deltaMicros: {} }]) {
@@ -251,7 +254,7 @@ test('a positive top-up auto-collects outstanding underpayment debt oldest-first
       id: 'debt_new', type: 'generation', email: 'user@example.com', settled: true, status: 'completed',
       balanceUnderpaidMicros: 200, createdAt: '2026-07-02T00:00:00.000Z'
     });
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const res = responseCapture();
     const balancePath = '/api/admin/users/user%40example.com/balance';
@@ -285,7 +288,7 @@ test('admin refunds and closes only taskless submission_unknown logs once', { co
       id: 'usage_unknown', type: 'generation', email: 'user@example.com', status: 'submission_unknown', taskId: '',
       chargedMicros: 250, settled: false, settlementStatus: 'submission_unknown', createdAt: '2026-07-16T00:00:00.000Z'
     });
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const pathname = '/api/admin/spend-logs/usage_unknown/refund-and-close';
     const first = responseCapture();
@@ -328,7 +331,7 @@ test('admin refund close rejects submitted, task-bearing, and unauthenticated lo
     data.spendLogs.push({ id: 'usage_legacy_batch', type: 'generation', email: 'user@example.com', status: 'submission_unknown', batch_id: 'legacy_batch_1', chargedMicros: 70, settled: false });
 
 
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const pathname = '/api/admin/spend-logs/usage_task/refund-and-close';
     const denied = responseCapture();
     await handleAdmin(request('POST', {}), denied, pathname, new URL(`http://localhost${pathname}`));
@@ -362,7 +365,7 @@ test('invalid upstream base URL rejects generation before balance precharge', { 
     const data = emptyStore();
     data.users['user@example.com'] = { email: 'user@example.com', active: true, balanceMicros: 10000000 };
     data.sessions.userToken = futureSession('user@example.com');
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const res = responseCapture();
     await handleGeneration(request('POST', {

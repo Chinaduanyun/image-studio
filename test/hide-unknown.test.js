@@ -32,7 +32,7 @@ test('isolated unknown hiding preserves all non-visibility state and independent
     data.spendLogs.push(log, { id: 'balance', type: 'balance_adjustment', email: log.email, deltaMicros: 10 });
     fs.mkdirSync(path.join(dir, 'images'));
     for (const file of ['fixture.png', 'input.png']) fs.writeFileSync(path.join(dir, 'images', file), 'fixture-only-bytes');
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const before = structuredClone(loadDataStore());
     assert.equal((await invoke(handleMe, 'DELETE', '/api/me/logs/unknown', '')).code, 401);
     assert.equal((await invoke(handleMe, 'DELETE', '/api/me/logs/unknown', 'other')).code, 404);
@@ -70,7 +70,7 @@ test('isolated unknown hiding preserves all non-visibility state and independent
           fixture.spendLogs[0].batchId = 'batch-fixture';
           fixture.spendLogs.push({ ...log, id: 'active-child', status: 'processing', batchId: 'batch-fixture' });
         }
-        saveDataStore(fixture);
+        require('./auth-fixture.cjs').saveFixture(fixture);
         const snapshot = structuredClone(loadDataStore());
         assert.equal((await invoke(handleMe, 'DELETE', '/api/me/logs/unknown')).code, 409);
         assert.equal((await invoke(handleMe, 'DELETE', '/api/me/logs/unknown/assets', 'user', { 'x-confirm-delete': 'permanent' })).code, 409);
@@ -78,7 +78,7 @@ test('isolated unknown hiding preserves all non-visibility state and independent
       }
     }
     const fixed = { ...before.spendLogs[0], id: 'fixed', billingVersion: 'fixed-quote-v2', taskId: 'local-fixture', attempts: [] };
-    const fixture = structuredClone(before); fixture.spendLogs = [fixed]; saveDataStore(fixture);
+    const fixture = structuredClone(before); fixture.spendLogs = [fixed]; require('./auth-fixture.cjs').saveFixture(fixture);
     assert.equal(publicLog(fixed).type, 'generation');
     assert.equal((await invoke(handleMe, 'DELETE', '/api/me/logs/fixed')).code, 200);
     assert.equal(loadDataStore().spendLogs[0].taskId, 'local-fixture');

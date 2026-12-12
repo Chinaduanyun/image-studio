@@ -41,7 +41,7 @@ function seedStore(extraLogs = []) {
   data.users[EMAIL] = { email: EMAIL, active: true, balanceMicros: 1000 };
   data.sessions.reviewToken = { email: EMAIL, createdAt: new Date().toISOString(), expiresAt: '2999-01-01T00:00:00.000Z' };
   data.spendLogs.push(...extraLogs);
-  store.saveDataStore(data);
+  require('./auth-fixture.cjs').saveFixture(data);
   return data;
 }
 
@@ -276,7 +276,7 @@ test('restart cleans a settled spool without re-archiving and never touches othe
     const data = store.loadDataStore();
     data.spendLogs.find((log) => log.id === 'spool_settled').settled = false;
     data.spendLogs.find((log) => log.id === 'spool_settled').settled = true;
-    store.saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     // Disk-only startup classification: it must not archive anything over the network.
     await runner.recoverTasks(true, { network: false });
@@ -418,7 +418,7 @@ test('provider failure still refuses to resubmit and settles the locked quote on
   await withDataDir(async () => {
     const log = { id: 'task1', type: 'generation', email: EMAIL, estimatedCostMicros: 100, chargedMicros: 100, settled: false, imageUrls: [], imageFiles: [] };
     runner.initializeHybridLog(log);
-    store.saveDataStore({ version: 1, users: { [EMAIL]: { email: EMAIL, active: true, balanceMicros: 900 } }, sessions: {}, spendLogs: [log] });
+    require('./auth-fixture.cjs').saveFixture({ version: 1, users: { [EMAIL]: { email: EMAIL, active: true, balanceMicros: 900 } }, sessions: {}, spendLogs: [log] });
     let calls = 0;
     await runner.startTask('task1', { prompt: 'local', n: 1 }, { cpa: async () => { calls += 1; throw new ProviderError('unknown', 'timeout'); } });
     assert.equal(calls, 1);

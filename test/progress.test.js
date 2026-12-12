@@ -51,6 +51,8 @@ test('successful bootstrap enables generation after public config loads', async 
   const ns = {
     state: {},
     defaults: {},
+    getStoredSession: () => ({}),
+    renderAuthState() {},
     els,
     requestJson: async () => ({ ok: true, json: { pricing: {}, progress: {} } }),
     getErrorMessage: () => '配置失败',
@@ -67,7 +69,7 @@ test('successful bootstrap enables generation after public config loads', async 
   };
   const window = { ImageGen: ns };
   // bindEvents 现在挂了一个 document 级的全局 paste 监听（剪贴板参考图），沙箱需提供 document。
-  vm.runInNewContext(fs.readFileSync(`${__dirname}/../app/main.js`, 'utf8'), { window, document: { addEventListener() {} } });
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/../app/main.js`, 'utf8'), { window, document: { addEventListener() {}, getElementById() { return null; } } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(busyStates, [false]);
   assert.equal(els.runBtn.disabled, false);
@@ -78,6 +80,8 @@ test('failed bootstrap keeps generation disabled', async () => {
   const busyStates = [];
   const ns = {
     state: {},
+    getStoredSession: () => ({}),
+    renderAuthState() {},
     els,
     requestJson: async () => ({ ok: false, json: null }),
     getErrorMessage: () => '配置失败',
@@ -85,7 +89,7 @@ test('failed bootstrap keeps generation disabled', async () => {
     setStatus() {}
   };
   const window = { ImageGen: ns };
-  vm.runInNewContext(fs.readFileSync(`${__dirname}/../app/main.js`, 'utf8'), { window });
+  vm.runInNewContext(fs.readFileSync(`${__dirname}/../app/main.js`, 'utf8'), { window, document: { getElementById() { return null; } } });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(busyStates, []);
   assert.equal(els.runBtn.disabled, true);

@@ -29,7 +29,7 @@ async function fixture(run) {
     for (const email of [EMAIL, OTHER]) data.users[email] = { email, active: true, balanceMicros: 900 };
     data.sessions.token = { email: EMAIL, expiresAt: '2999-01-01T00:00:00Z' };
     data.sessions.other = { email: OTHER, expiresAt: '2999-01-01T00:00:00Z' };
-    store.saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     fs.mkdirSync(path.join(dir, 'images'));
     await run(dir);
   } finally {
@@ -185,8 +185,8 @@ for (const change of ['delete', 'logout', 'disable', 'owner', 'metadata', 'admin
       let release;
       fs.readFile = (file, callback) => { const bytes = fs.readFileSync(file); release = () => callback(null, bytes); };
       const res = response();
+      const pending = handleStoredImage(req('GET', change === 'admin-revoke' ? 'other' : 'token'), res, '/api/stored-images/task_result_0.png');
       try {
-        await handleStoredImage(req('GET', change === 'admin-revoke' ? 'other' : 'token'), res, '/api/stored-images/task_result_0.png');
         assert.equal(typeof release, 'function');
         if (change === 'delete') assert.equal((await remove()).statusCode, 200);
         else await store.withDataStoreMutation((data) => {
@@ -196,11 +196,11 @@ for (const change of ['delete', 'logout', 'disable', 'owner', 'metadata', 'admin
           if (change === 'metadata') data.spendLogs[0].imageFiles = [];
           if (change === 'admin-revoke') data.users[OTHER].isAdmin = false;
         });
-        release(); await res.done;
+        release(); await pending; await res.done;
         assert.equal(res.statusCode, change === 'logout' ? 401 : ['disable', 'owner', 'admin-revoke'].includes(change) ? 403 : 404);
         assert.equal(String(res.body).includes('secret-image-bytes'), false);
         assert.equal(res.headers['Cache-Control'], 'no-store');
-      } finally { fs.readFile = read; }
+      } finally { fs.readFile = read; release?.(); await pending; }
     });
   });
 }
@@ -265,15 +265,20 @@ test('runner rechecks terminal state after input metadata await and never submit
     let entered;
     const ready = new Promise((resolve) => { entered = resolve; });
     const gate = new Promise((resolve) => { release = resolve; });
-    const originalWrite = fs.promises.writeFile;
+    const originalOpen = fs.promises.open;
     let held = false;
     // Hold the input-metadata persistence after the asset rename, while the runner
     // still owns its active entry. Queue the administrative close behind it.
-    fs.promises.writeFile = async (file, contents, options) => {
-      if (!held && String(file).startsWith(store.getDataFilePath()) && String(contents).includes('task_input_0.png')) {
-        held = true; entered(); await gate;
-      }
-      return originalWrite(file, contents, options);
+    fs.promises.open = async (...args) => {
+      const handle = await originalOpen(...args);
+      const write = handle.writeFile.bind(handle);
+      handle.writeFile = async (contents, ...options) => {
+        if (!held && String(args[0]).startsWith(store.getDataFilePath()) && String(contents).includes('task_input_0.png')) {
+          held = true; entered(); await gate;
+        }
+        return write(contents, ...options);
+      };
+      return handle;
     };
     const pending = runner.startTask('task', { image_urls: [`data:image/png;base64,${png.toString('base64')}`] }, { cpa: () => assert.fail('closed input task must not submit') });
     try {
@@ -283,7 +288,7 @@ test('runner rechecks terminal state after input metadata await and never submit
       release(); await close;
       await pending;
       assert.equal(current().settled, true);
-    } finally { release(); fs.promises.writeFile = originalWrite; await pending; }
+    } finally { release(); fs.promises.open = originalOpen; await pending; }
   });
 });
 

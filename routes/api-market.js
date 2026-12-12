@@ -458,6 +458,7 @@ function neutralizeSubmitEcho(log) {
 }
 
 function taskDto(log) {
+  if (log.provider === 'openai-direct') return require('../lib/openai-image-runtime').publicDirectTask(log);
   if (log.assetsDeletedAt) return deletedTaskDto(log);
   if (log.billingVersion === hybrid.BILLING_VERSION) return hybrid.publicTask(log);
   if (log.submitResponse && typeof log.submitResponse === 'object') {
@@ -504,17 +505,27 @@ async function handleGeneration(req, res, config) {
   const suppliedClientRequestId = idempotency.value;
   const clientRequestId = suppliedClientRequestId || createId('legacy_request');
 
-  let payload;
+  let payload, rawPayload;
   try {
     const body = await readRequestBody(req, GENERATION_BODY_LIMIT);
-    const rawPayload = safeParseJson(body);
+    rawPayload = safeParseJson(body);
+    if (require('../lib/image-models').isDirectImageModel(rawPayload?.model)) {
+      // Parsing only; direct financial operations run outside this 400-error scope.
+    } else {
     if (hybrid.enabled() && rawPayload.bestEffortAccepted !== true) throw new Error('请先确认固定报价及尽力满足规格说明。');
     payload = sanitizeGenerationPayload(rawPayload, config);
+    }
   } catch (error) {
     sendJson(res, 400, { error: { message: error instanceof SyntaxError ? '请求 JSON 格式无效。' : (error.message || '生成参数无效。') } });
     return;
   }
 
+  if (require('../lib/image-models').isDirectImageModel(rawPayload?.model)) {
+    return require('./openai-images').handleDirectGeneration(req,res,rawPayload,clientRequestId,suppliedClientRequestId);
+  }
+  if (!hybrid.enabled() && !config.apiKey.trim()) {
+    sendJson(res,500,{error:{message:'请先配置 API Market Key。'}});return;
+  }
   if (hybrid.enabled()) {
     try { assertCapacity(); } catch (error) { sendJson(res, 507, { error: { message: error.message } }); return; }
   }
@@ -755,7 +766,9 @@ async function handleTask(req, res, pathname, config) {
     return;
   }
   if (taskLog.assetsDeletedAt) { sendJson(res, 200, { kind: 'task', taskId: taskLog.taskId, status: taskLog.status, imageUrls: [], assetsDeleted: true, billing: getBillingSummary(taskLog) }); return; }
+  if (taskLog.provider === 'openai-direct') { sendJson(res,200,require('../lib/openai-image-runtime').publicDirectTask(taskLog));return; }
   if (taskLog.billingVersion === hybrid.BILLING_VERSION) { sendJson(res, 200, hybrid.publicTask(taskLog)); return; }
+  if (!hybrid.enabled() && !config.apiKey.trim()) { sendJson(res,500,{error:{message:'请先配置 API Market Key。'}});return; }
   const nextRefreshAt = Date.parse(taskLog.nextRefreshAt || '');
   if (Number.isFinite(nextRefreshAt) && nextRefreshAt > Date.now()) {
     // Exit 1: a backoff reply is a final exit too. A delete that completed while the
@@ -858,6 +871,11 @@ async function handleBatch(req, res, pathname, config) {
     sendAuthError(res, auth);
     return;
   }
+  const official=data.spendLogs.filter(log=>log.batchId===batchId && log.provider==='openai-direct');
+  if(official.length){
+    if(official[0].email!==auth.email)return sendJson(res,403,{error:{message:'不能查询其他用户的批次。'}});
+    return sendJson(res,200,require('../lib/openai-image-runtime').publicDirectBatch(official));
+  }
   await withDataStoreMutation((latestData) => markStaleSubmittingUnknown(latestData));
   const refreshedStore = loadDataStore();
   const logs = getBatchLogs(refreshedStore, batchId);
@@ -879,7 +897,7 @@ async function proxyApiMarket(req, res, pathname) {
     await handleBatch(req, res, pathname, config);
     return;
   }
-  if (!hybrid.enabled() && !config.apiKey.trim()) {
+  if (!hybrid.enabled() && !config.apiKey.trim() && pathname !== `${API_PREFIX}/v1/images/generations` && !pathname.startsWith(`${API_PREFIX}/v1/tasks/`)) {
     sendJson(res, 500, { error: { message: '请先配置 API_MARKET_API_KEY / APIMARKET_API_KEY，或在 config.local.js 中配置 API Market Key。' } });
     return;
   }

@@ -41,13 +41,14 @@ async function withAsyncDataDir(run) {
   }
 }
 
-test('round-trips a version 1 store', { concurrency: false }, () => {
+test('round-trips a version 2 store', { concurrency: false }, () => {
   withDataDir(() => {
     const data = emptyStore();
     data.users['user@example.com'] = { email: 'user@example.com', active: true };
     data.sessions.token = { email: 'user@example.com', expiresAt: '2999-01-01T00:00:00.000Z' };
     data.spendLogs.push({ id: 'log-1', amountMicros: 1200 });
 
+    require('./auth-fixture.cjs').prepare(data);
     saveDataStore(data);
 
     assert.deepEqual(loadDataStore(), data);
@@ -87,7 +88,7 @@ test('rejects malformed JSON without overwriting it', { concurrency: false }, ()
 test('rejects a store with invalid field types', { concurrency: false }, () => {
   withDataDir((dataDir) => {
     const dataFile = path.join(dataDir, 'app-data.json');
-    fs.writeFileSync(dataFile, JSON.stringify({ version: 1, users: [], sessions: {}, spendLogs: [] }));
+    fs.writeFileSync(dataFile, JSON.stringify({ version: 2, users: [], sessions: {}, spendLogs: [] }));
 
     assert.throws(() => loadDataStore(), /users must be an object/);
   });
@@ -165,7 +166,7 @@ test('read cleanup never persists an old snapshot over a queued mutation', { con
   });
 });
 
-test('initialization creates and restores the configured admin through the mutation queue', { concurrency: false }, async () => {
+test('initialization creates setup-required admin only on empty store and never restores disabled authority', { concurrency: false }, async () => {
   await withAsyncDataDir(async () => {
     process.env.ADMIN_EMAIL = 'Admin@Example.com';
     await initializeDataStore();
@@ -180,8 +181,9 @@ test('initialization creates and restores the configured admin through the mutat
     await initializeDataStore();
 
     stored = loadDataStore();
-    assert.equal(stored.users['admin@example.com'].isAdmin, true);
-    assert.equal(stored.users['admin@example.com'].active, true);
+    assert.equal(stored.users['admin@example.com'].isAdmin, false);
+    assert.equal(stored.users['admin@example.com'].active, false);
+    assert.equal(stored.users['admin@example.com'].passwordCredential, null);
   });
 });
 

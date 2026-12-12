@@ -2,12 +2,45 @@
   const ns = window.ImageGen = window.ImageGen || {};
 
   ns.initDefaults = () => {
+    document.querySelectorAll?.('.workspace-region-tabs').forEach(tabs => {
+      const view = tabs.closest('[data-preview-view]');
+      view.dataset.region = 'settings';
+      tabs.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
+        view.dataset.region = button.dataset.region;
+        tabs.querySelectorAll('button').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        window.dispatchEvent(new Event('resize'));
+      }));
+    });
+    const side = document.querySelector?.('.preview-edit-side');
+    if (side) {
+      const field = (id) => {
+        const control = document.getElementById(id);
+        if (!control) return null;
+        const wrapper = document.createElement('div'); wrapper.className = 'field';
+        const label = document.querySelector(`label[for="${id}"]`);
+        if (label) wrapper.append(label);
+        wrapper.append(control); return wrapper;
+      };
+      const model = field('editModel'), mode = field('editMode');
+      if (mode) side.prepend(mode);
+      if (model) side.prepend(model);
+      const scroll = document.createElement('div'); scroll.className = 'edit-settings-scroll';
+      const footer = side.querySelector('.edit-price-footer');
+      while (side.firstChild && side.firstChild !== footer) scroll.append(side.firstChild);
+      side.prepend(scroll);
+      for (const id of ['editComplexity','editOutputFormat']) {
+        const wrapper = field(id); if (wrapper) side.querySelector('.preview-edit-params').append(wrapper);
+      }
+    }
     ns.setSelectValue(ns.els.model, ns.defaults.model || 'gpt-image-2');
-    ns.setSelectValue(ns.els.aspectRatio, ns.defaults.aspectRatio);
-    ns.setSelectValue(ns.els.resolution, ns.defaults.resolution);
-    ns.setSelectValue(ns.els.quality, ns.defaults.quality);
-    ns.setSelectValue(ns.els.outputFormat, ns.defaults.outputFormat);
-    ns.setSelectValue(ns.els.imageCount, ns.defaults.imageCount);
+    ns.setSelectValue(ns.els.aspectRatio, ns.defaults.aspectRatio || 'auto');
+    ns.setSelectValue(ns.els.resolution, ns.defaults.resolution || '1k');
+    ns.setSelectValue(ns.els.quality, ns.defaults.quality || 'low');
+    ns.setSelectValue(ns.els.outputFormat, ns.defaults.outputFormat || 'png');
+    ns.setSelectValue(ns.els.background, ns.defaults.background || 'auto');
+    ns.setSelectValue(ns.els.complexity, ns.defaults.complexity || 'low');
+    ns.setSelectValue(ns.els.editComplexity, ns.defaults.complexity || 'low');
+    ns.setSelectValue(ns.els.imageCount, ns.defaults.imageCount || '1');
     if (ns.defaults.outputCompression !== undefined) ns.els.outputCompression.value = String(ns.defaults.outputCompression);
     ns.updatePromptStats();
     ns.updateModelUi();
@@ -16,12 +49,14 @@
     ns.renderReferences();
     ns.renderNotifyToggle();
     ns.initEditPanel?.();
+    ns.initMobileLayout?.();
   };
 
   ns.bindEvents = () => {
     ns.els.emailInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !ns.els.loginBtn.disabled) ns.handleLogin();
     });
+    ns.els.passwordInput.addEventListener('keydown', event => { if (event.key === 'Enter' && !ns.els.loginBtn.disabled) ns.handleLogin(); });
     ns.els.loginBtn.addEventListener('click', ns.handleLogin);
     ns.els.logoutBtn.addEventListener('click', ns.handleLogout);
     ns.els.adminToggleBtn.addEventListener('click', ns.toggleAdminPanel);
@@ -32,13 +67,15 @@
     ns.els.refreshMyLogsBtn.addEventListener('click', ns.loadMyLogs);
     ns.els.historySearchInput.addEventListener('input', ns.handleHistorySearch);
     ns.els.historyFilterSelect.addEventListener('change', ns.handleHistoryFilter);
-    ns.els.prompt.addEventListener('input', ns.updatePromptStats);
+    ns.els.prompt.addEventListener('input', () => { ns.updatePromptStats(); ns.updatePriceEstimate(); });
     ns.els.model.addEventListener('change', ns.updateModelUi);
     ns.els.aspectRatio.addEventListener('change', ns.updatePriceEstimate);
     ns.els.resolution.addEventListener('change', ns.updatePriceEstimate);
     ns.els.imageCount.addEventListener('change', ns.updatePriceEstimate);
     ns.els.quality.addEventListener('change', ns.updatePriceEstimate);
+    ns.els.background?.addEventListener('change', ns.updateModelUi);
     ns.els.outputFormat.addEventListener('change', ns.updateModelUi);
+    for (const key of [...(ns.image26Fields || []), ...(ns.image26EditorFields || [])]) ns.els[key]?.addEventListener('change', () => {ns.updateModelUi(); ns.saveWorkspaceDraft?.();});
     ns.els.outputCompression.addEventListener('input', ns.updateModelUi);
     ns.els.runBtn.addEventListener('click', ns.handleRun);
     ns.els.clearBtn.addEventListener('click', ns.handleClear);
@@ -70,20 +107,33 @@
     ns.state.publicConfig = result.json;
   };
 
+  let eventsBound = false;
+  let defaultsInitialized = false;
+  let starting = false;
   ns.startApp = async () => {
+    if (starting) return;
+    starting = true;
+    ns.state.authRestoring = Boolean(ns.getStoredSession().token);
+    ns.state.authRestoreError = '';
+    ns.renderAuthState();
     ns.els.runBtn.disabled = true;
     ns.els.priceTotal.textContent = '--';
     try {
       await ns.loadPublicConfig();
-      ns.initDefaults();
-      ns.bindEvents();
+      if (!defaultsInitialized) { ns.initDefaults(); defaultsInitialized = true; }
+      if (!eventsBound) { ns.bindEvents(); eventsBound = true; }
       ns.setBusy(false);
       await ns.restoreSession();
     } catch (error) {
-      ns.setStatus(`初始化失败：${error?.message || error}`, 'error');
+      ns.state.authRestoreError = '登录恢复暂不可用，请重试。';
       ns.els.priceTotal.textContent = '--';
+    } finally {
+      starting = false;
+      ns.state.authRestoring = false;
+      ns.renderAuthState();
     }
   };
 
+  document.getElementById('authRestoreRetry')?.addEventListener('click', () => ns.startApp());
   ns.startApp();
 })();

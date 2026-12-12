@@ -35,33 +35,7 @@ function resolveLedgerMicros(body, microsKey, usdKey) {
 
 const INVALID_AMOUNT_MESSAGE = '金额无效：必须是安全整数 micros，或可解析且不溢出的金额。';
 
-// After a positive top-up, apply the user's fresh balance to their outstanding
-// underpayment debts (log.balanceUnderpaidMicros produced by applyActualCostSettlement
-// when actual cost exceeded the prepaid amount), oldest createdAt first, collecting as
-// much as the balance allows without going negative. Marks each touched debt with
-// debtCollectedMicros / debtCollectedAt and reduces balanceUnderpaidMicros in place.
-// Returns the total collected.
-function collectUnderpaidDebt(data, email, collectedAt) {
-  const user = data.users[email];
-  if (!user) return 0;
-  const debts = data.spendLogs
-    .filter((log) => log.email === email && (Number(log.balanceUnderpaidMicros) || 0) > 0)
-    .sort((a, b) => Date.parse(a.createdAt || '') - Date.parse(b.createdAt || ''));
-  let collected = 0;
-  for (const log of debts) {
-    const available = Number(user.balanceMicros) || 0;
-    if (available <= 0) break;
-    const owed = Number(log.balanceUnderpaidMicros) || 0;
-    const take = Math.min(owed, available);
-    if (take <= 0) continue;
-    user.balanceMicros = available - take;
-    log.balanceUnderpaidMicros = owed - take;
-    log.debtCollectedMicros = (Number(log.debtCollectedMicros) || 0) + take;
-    log.debtCollectedAt = collectedAt;
-    collected += take;
-  }
-  return collected;
-}
+const { collectUnderpaidDebt } = require('../lib/ledger');
 
 async function handleAdmin(req, res, pathname, url) {
   const data = loadDataStore();
@@ -96,7 +70,7 @@ async function handleAdmin(req, res, pathname, url) {
 
       const timestamp = nowIso();
       const balanceMicros = Math.max(0, initialBalance.micros);
-      latestData.users[email] = {
+      latestData.users[email] = require('../lib/auth-schema').initializeUserAuth({
         email,
         name: String(body.name || '').trim(),
         active: body.active !== false,
@@ -104,7 +78,7 @@ async function handleAdmin(req, res, pathname, url) {
         balanceMicros,
         createdAt: timestamp,
         updatedAt: timestamp
-      };
+      });
       latestData.spendLogs.push({
         id: createId('admin'),
         type: 'balance_adjustment',
@@ -197,7 +171,13 @@ async function handleAdmin(req, res, pathname, url) {
       if (!target) return { notFound: true };
 
       if (body.name !== undefined) target.name = String(body.name || '').trim();
-      if (body.active !== undefined) target.active = body.active === true;
+      if (body.active !== undefined) {
+        if (body.active !== true && target.active !== false) {
+          require('../lib/auth-service').revoke(latestData, email);
+          target.authGeneration++;
+        }
+        target.active = body.active === true;
+      }
       if (balanceOverride.provided) {
         // Direct balance overwrite: record an auditable balance_adjustment so there is
         // no traceless way to change the ledger.

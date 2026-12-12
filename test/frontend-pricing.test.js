@@ -46,7 +46,7 @@ function createPricingHarness(model = 'gpt-image-2') {
       quality: element('low'), outputFormat: element('png'), outputCompression: element('90'),
       prompt: element('test'), promptStats: element(), advancedSummary: element(), modelNote: element(),
       officialSettings: element(), compressionField: element(), compressionValue: element(),
-      priceTotal: element(), priceWarning: element(),
+      priceTotal: element(), priceHelp: element(), priceWarning: element(),
       runBtn: element()
     }
   };
@@ -54,6 +54,55 @@ function createPricingHarness(model = 'gpt-image-2') {
   vm.runInContext(fs.readFileSync(path.join(root, 'app/pricing.js'), 'utf8'), context, { filename: 'app/pricing.js' });
   return ns;
 }
+
+test('live 2.6 config price follows selected quality/size/format and matches no-input server quotes', () => {
+  const {quoteDirectImages} = require('../lib/openai-images-pricing');
+  const ns = createPricingHarness('gpt-image-2.6-flare');
+  ns.isImage26 = model => model.startsWith('gpt-image-2.6-');
+  ns.els.frameCount = element('9');
+  for (const model of ['gpt-image-2.6-flare','gpt-image-2.6-sunburst'])
+    for (const [size, resolutions] of Object.entries(ns.getPricingConfig().sizeResolutionMap))
+      for (const [resolution, pixels] of Object.entries(resolutions))
+        for (const quality of ['low','medium','high','xhigh','max'])
+          for (const output_format of ['png','gif','svg']) {
+            const [width,height] = pixels.split('x').map(Number);
+            const prompt = '测试 a😀';
+            const settings = {model,size,resolution,quality,output_format,prompt};
+            const front = ns.estimatePrice(settings);
+            const back = quoteDirectImages({model,width,height,resolution,quality,prompt,n:1,complexity:'low',background:'auto',outputFormat:output_format,priceInputs:[],...(output_format==='gif'?{frameCount:9,frameDurationMs:200}:{})});
+            if (back.ok) assert.equal(front.totalMicros,back.totalMicros,JSON.stringify(settings));
+          }
+  const low = ns.estimatePrice({quality:'low'}).totalMicros;
+  const high = ns.estimatePrice({quality:'high'}).totalMicros;
+  assert.equal(low,400000); assert.ok(high > low);
+  assert.equal(ns.estimatePrice({prompt:'a'}).totalMicros,ns.estimatePrice({prompt:'长提示词'.repeat(1000)}).totalMicros);
+  assert.equal(ns.estimatePrice({complexity:'low'}).totalMicros,ns.estimatePrice({complexity:'high'}).totalMicros);
+  ns.els.resolution.value='4k';ns.updatePriceEstimate();assert.doesNotMatch(ns.els.priceWarning.textContent,/4K 生成更慢/);
+});
+
+test('nested info summaries do not inherit disclosure header geometry', () => {
+  const css=fs.readFileSync(path.join(root,'workspace.css'),'utf8');
+  const base=fs.readFileSync(path.join(root,'styles.css'),'utf8');
+  assert.match(css,/\.preview-page \.advanced-settings\.preview-advanced-settings > summary\s*\{/);
+  assert.doesNotMatch(css,/\.preview-page \.advanced-settings\.preview-advanced-settings summary\s*\{/);
+  assert.doesNotMatch(base,/\.advanced-settings summary\s*\{/);
+  assert.match(css,/min-width: 17px; min-height: 17px; flex: 0 0 17px/);
+});
+
+test('starting-floor explanation stays in a compact help without hiding real warnings', () => {
+  const ns = createPricingHarness('gpt-image-2.6-flare');
+  ns.estimatePrice = () => ({ok:true, totalMicros:800000, isStartingFloor:true});
+  ns.updatePriceEstimate();
+  assert.equal(ns.els.priceHelp.classList.contains('hidden'), false);
+  assert.equal(ns.els.priceWarning.textContent, '');
+  ns.state.session.user.balanceMicros = 0;
+  ns.updatePriceEstimate();
+  assert.match(ns.els.priceWarning.textContent, /余额/);
+  ns.estimatePrice = () => ({ok:false, error:'unavailable'});
+  ns.updatePriceEstimate();
+  assert.equal(ns.els.priceHelp.classList.contains('hidden'), true);
+  assert.match(ns.els.priceWarning.textContent, /unavailable/);
+});
 
 test('frontend estimates match backend model policies and per-image floor', () => {
   const cases = [
@@ -66,6 +115,8 @@ test('frontend estimates match backend model policies and per-image floor', () =
 
   for (const settings of cases) {
     const ns = createPricingHarness(settings.model);
+    // Historical snapshots stay price-readable; new retired-model work is blocked.
+    if (settings.model === 'gpt-image-2-official') ns.isWorkspaceReadOnly = () => true;
     ns.els.aspectRatio.value = settings.size || '1:1';
     ns.els.resolution.value = settings.resolution;
     ns.els.quality.value = settings.quality || 'low';
@@ -78,6 +129,23 @@ test('frontend estimates match backend model policies and per-image floor', () =
     assert.equal(frontend.totalMultiplier, backend.totalMultiplier, JSON.stringify(settings));
     assert.equal(frontend.minimumPerImageMicros, backend.minimumPerImageMicros, JSON.stringify(settings));
   }
+});
+
+test('direct fixed quote frontend matches backend across both models and all supported quality sizes',()=>{
+  const direct=require('../lib/openai-images-pricing');
+  for(const model of ['gpt-image-2.5-flare','gpt-image-2.5-sunburst']) {
+    const ns=createPricingHarness(model);ns.state.publicConfig.officialImages.ready=true;
+    for(const [size,resolutions] of Object.entries(ns.state.publicConfig.pricing.sizeResolutionMap))for(const [resolution,dimensions]of Object.entries(resolutions))for(const quality of ['low','medium','high']) {
+      const [width,height]=dimensions.split('x').map(Number),front=ns.estimatePrice({model,size,resolution,quality,n:1});const back=direct.quoteDirectImages({model,width,height,resolution,quality,n:1});assert.equal(front.ok,back.ok);assert.equal(front.totalMicros,back.totalMicros,JSON.stringify({model,size,resolution,quality}));
+    }
+  }
+});
+
+test('retired draft or copied historical model cannot submit until explicitly reselected', () => {
+  const ns=createPricingHarness('gpt-image-2-official');
+  assert.equal(ns.estimatePrice().ok,false);ns.updatePriceEstimate();
+  assert.equal(ns.els.runBtn.disabled,true);assert.match(ns.els.priceWarning.textContent,/明确选择/);
+  ns.els.model.value='gpt-image-2';assert.equal(ns.estimatePrice().ok,true);
 });
 
 test('adaptive display changes precision without changing micros', () => {
@@ -141,7 +209,7 @@ function createRerunHarness(script, estimate) {
     },
     els: {
       prompt: { value: '', focus() {} }, model: element(), aspectRatio: element(), resolution: element(), imageCount: element(),
-      quality: element(), outputFormat: element(), outputCompression: element(), myLogsList: element()
+      quality: element(), outputFormat: element(), outputCompression: element(), background: element('transparent'), myLogsList: element()
     },
     setSelectValue(select, value) { if (value !== undefined) select.value = String(value); },
     updatePromptStats() {},
@@ -173,6 +241,23 @@ function createRerunHarness(script, estimate) {
   vm.runInContext(fs.readFileSync(path.join(root, script), 'utf8'), context, { filename: script });
   return { ns, confirmations, statuses, getRunCount: () => runCount };
 }
+
+test('history and result reuse restore explicit background and default older records to auto', async () => {
+  const h=createRerunHarness('app/history.js',{ok:true});
+  h.ns.state.myLogs[0].settings.background='opaque';
+  const event={target:{closest:()=>({dataset:{logId:'log-1',historyAction:'reuse'}})}};
+  await h.ns.handleHistoryClick(event);assert.equal(h.ns.els.background.value,'opaque');
+  delete h.ns.state.myLogs[0].settings.background;await h.ns.handleHistoryClick(event);assert.equal(h.ns.els.background.value,'auto');
+  const r=createRerunHarness('app/results.js',{ok:true});
+  r.ns.applyResultToForm({settings:{background:'opaque'}});assert.equal(r.ns.els.background.value,'opaque');
+  r.ns.applyResultToForm({settings:{}});assert.equal(r.ns.els.background.value,'auto');
+});
+
+test('account reset clears prior account background selection',()=>{
+  const ns={state:{accountEpoch:0},els:{background:element('transparent')}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'app/auth.js'),'utf8'),{window:{ImageGen:ns}});
+  ns.resetAccountRuntime();assert.equal(ns.els.background.value,'auto');
+});
 
 test('result rerun confirms exact micros and blocks unavailable pricing', async () => {
   const available = createRerunHarness('app/results.js', { ok: true, totalMicros: 5978280 });
@@ -262,7 +347,7 @@ test('history renders admin-refunded closed submissions as a terminal refunded f
   }]);
   assert.match(ns.els.myLogsList.innerHTML, /提交未确认，已退款并关闭/);
 
-  assert.match(ns.els.myLogsList.innerHTML, /隐藏作品/);
+  assert.match(ns.els.myLogsList.innerHTML, /删除图片/);
 });
 
 

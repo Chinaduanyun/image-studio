@@ -13,6 +13,7 @@ COPY --chown=node:node server.js index.html styles.css workspace.css workspace-s
 COPY --chown=node:node app ./app
 COPY --chown=node:node lib ./lib
 COPY --chown=node:node routes ./routes
+COPY --chown=node:node deploy/bootstrap-admin.js ./deploy/bootstrap-admin.js
 
 RUN mkdir -p /data && chown node:node /data
 

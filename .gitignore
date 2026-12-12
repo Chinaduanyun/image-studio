@@ -5,3 +5,4 @@ runtime.env
 *.log
 .data/
 node_modules/
+/.alipay-sandbox.json

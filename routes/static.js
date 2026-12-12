@@ -10,12 +10,17 @@ const STATIC_ALLOWLIST = new Set([
   '/workspace.css',
   '/workspace-shell.js',
   '/config.example.js',
+  '/app/payments.js',
+  '/app/payment-styles.css',
   '/app/state.js',
   '/app/dom.js',
   '/app/utils.js',
   '/app/zip.js',
+  '/app/image-settings.js',
   '/app/pricing.js',
   '/app/auth.js',
+  '/app/password-ui.js',
+  '/app/registration-ui.js',
   '/app/references.js',
   '/app/generation.js',
   '/app/results.js',
@@ -25,6 +30,7 @@ const STATIC_ALLOWLIST = new Set([
   '/app/edit-references.js',
   '/app/edit-canvas.js',
   '/app/workspace.js',
+  '/app/mobile-layout.js',
   '/app/main.js'
 ]);
 

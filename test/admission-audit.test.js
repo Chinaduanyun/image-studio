@@ -1,3 +1,4 @@
+process.env.APP_ORIGIN = 'http://localhost';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -33,7 +34,7 @@ async function withDataDir(run) {
     for (const [token, email] of [['userToken', EMAIL], ['adminToken', 'admin@example.com']]) {
       data.sessions[token] = { email, expiresAt: '2999-01-01T00:00:00.000Z' };
     }
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     await run(dir);
   } finally {
     for (const key of keys) {
@@ -118,7 +119,7 @@ test('admin rejects computed balance overflow before assigning balance, collecti
     const data = loadDataStore();
     data.users[EMAIL].balanceMicros = Number.MAX_SAFE_INTEGER;
     data.spendLogs.push(generationLog('debt', { settled: true, balanceUnderpaidMicros: 100 }));
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const before = structuredClone(loadDataStore());
     for (const body of [{ deltaMicros: 1 }, { deltaMicros: Number.MAX_SAFE_INTEGER }, { deltaUsd: '0.00001' }]) {
       assert.equal((await admin(body, 'POST', '/api/admin/users/user%40example.com/balance')).statusCode, 400);
@@ -154,7 +155,7 @@ test('slow generation body completed after logout rejects 401 without debit, log
     for (const n of [1, 2]) {
       const data = loadDataStore();
       data.sessions.userToken = { email: EMAIL, expiresAt: '2999-01-01T00:00:00.000Z' };
-      saveDataStore(data);
+      require('./auth-fixture.cjs').saveFixture(data);
       const req = headers(new PassThrough());
       const res = responseCapture();
       const generation = handleGeneration(req, res, CONFIG);
@@ -182,7 +183,7 @@ test('slow duplicate body after logout does not echo an existing private task', 
       clientRequestId: 'audit-key', requestHash: canonicalPayloadHash(sanitizeGenerationPayload(PAYLOAD, CONFIG)),
       taskId: 'private-task', settled: true, submitResponse: { secret: 'private-echo' }
     }));
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const before = structuredClone(data.spendLogs);
     const req = headers(new PassThrough());
     const res = responseCapture();
@@ -205,7 +206,7 @@ test('atomic precharge rechecks session and account after early gate but before 
       const data = loadDataStore();
       data.sessions.userToken = { email: EMAIL, expiresAt: '2999-01-01T00:00:00.000Z' };
       data.users[EMAIL].active = true;
-      saveDataStore(data);
+      require('./auth-fixture.cjs').saveFixture(data);
       let revocation;
       const config = { ...CONFIG, get quickBatchEnabled() {
         // This getter runs after the early duplicate gate. Queue revocation first,
@@ -280,7 +281,7 @@ test('three frozen historical terminal generations do not prevent a new paid req
     const data = loadDataStore();
     const historical = ['completed', 'failed', 'cancelled'].map((status) => generationLog(`old-${status}`, { status }));
     data.spendLogs.push(...historical);
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const res = responseCapture();
     await handleGeneration(request(PAYLOAD), res, CONFIG);
     assert.equal(res.statusCode, 200);
@@ -299,7 +300,7 @@ test('three unknown generations remain capped even with inconsistent settled fla
     data.spendLogs.push(...[undefined, false, true].map((settled, index) => generationLog(`unknown-${index}`, {
       status: 'submission_unknown', ...(settled === undefined ? {} : { settled }), chargedMicros: 306000, hiddenFromHistory: true
     })));
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const before = structuredClone(loadDataStore());
     const res = responseCapture();
     await handleGeneration(request(PAYLOAD), res, CONFIG);

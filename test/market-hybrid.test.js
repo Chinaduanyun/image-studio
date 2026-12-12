@@ -13,7 +13,7 @@ async function fixture() {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'market-hybrid-test-'));
   const log = { id: 'market1', type: 'generation', email: 'test@invalid', estimatedCostMicros: 100, chargedMicros: 100, settled: false, imageUrls: [], imageFiles: [] };
   runner.initializeHybridLog(log);
-  store.saveDataStore({ version: 1, users: { 'test@invalid': { email: 'test@invalid', balanceMicros: 900 } }, sessions: {}, spendLogs: [log] });
+  require('./auth-fixture.cjs').saveFixture({ version: 1, users: { 'test@invalid': { email: 'test@invalid', balanceMicros: 900 } }, sessions: {}, spendLogs: [log] });
 }
 const current = () => store.loadDataStore().spendLogs[0];
 const rejectCpa = async () => { throw new ProviderError('technical', 'reject'); };

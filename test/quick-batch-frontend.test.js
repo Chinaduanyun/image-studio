@@ -329,7 +329,7 @@ test('only the latest concurrent login attempt can activate a session', async ()
   const ns = {
     state: { accountEpoch: 0, session: null, referenceImages: [], myLogs: [], loginAttemptId: 0 },
     els: {
-      emailInput: element('alice@example.com'), loginBtn: element(), prompt: element(), referenceFileInput: element(),
+      passwordInput: element('test passphrase 123'), emailInput: element('alice@example.com'), loginBtn: element(), prompt: element(), referenceFileInput: element(),
       loginPanel: element(), userBar: element(), appShell: element(), adminToggleBtn: element(), adminPanel: element(),
       currentUserEmail: element(), currentUserBalance: element()
     },
@@ -341,6 +341,8 @@ test('only the latest concurrent login attempt can activate a session', async ()
   loadScript(ns, 'app/auth.js');
   const first = ns.handleLogin();
   ns.els.emailInput.value = 'bob@example.com';
+  assert.equal(ns.els.passwordInput.value, '');
+  ns.els.passwordInput.value = 'another test passphrase';
   const second = ns.handleLogin();
   pending[1]({ ok: true, status: 200, json: { token: 'bob-token', user: { email: 'bob@example.com', balanceMicros: 0 } } });
   await second;
@@ -478,7 +480,7 @@ test('history renders child order and only offers tombstone action for terminal 
   assert.match(html, /data-history-action="delete" data-log-id="settled"/);
   assert.match(html, /提交未确认，已退款并关闭/);
   assert.match(html, /data-history-action="delete" data-log-id="refunded-closed"/);
-  assert.match(html, /不可隐藏/);
+  assert.match(html, /任务仍在执行，不能删除/);
   assert.equal((html.match(/data-history-action="delete"/g) || []).length, 2);
 });
 

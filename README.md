@@ -2,6 +2,22 @@
 
 这是一个基于 Node.js 22 的图片生成工作台，使用 `sharp` 解码、校验和归档图片。服务端代理上游图片接口，并将用户、会话、消费记录和生成图片持久化到 `DATA_DIR`。
 
+## GPT Image 2.6 升级
+
+当前实现提供 `gpt-image-2.6-flare` / `gpt-image-2.6-sunburst`、五档画质、独立复杂度、GIF 动画、SVG 矢量输出，以及与普通像素标注、蒙版相区分的原生透明图层标注。旧 2.5 记录和定价快照保留，新请求不能静默沿用旧型号。新通道按服务端报价确认固定费用，不事后补扣；GIF/SVG 不按单张静态图计费。
+
+完整价格、格式限制、安全与激活边界见 [deploy/image26.md](deploy/image26.md)。**源码实现不等于已上线或已完成付费验证**；2.6 使用独立操作授权，旧 2.5 凭据验证不能冒充新能力验证。下文 Market/旧官方模型的倍率与欠费规则仅属于对应历史兼容通道，不适用于新的 2.6 固定报价。
+
+## 密码认证（v2 数据格式）
+
+账号 ID 仍为邮箱；不提供公开注册或邮箱免密登录。旧会话全部失效。配置精确 `APP_ORIGIN`（示例 `https://studio.example.com:5578`，开发可用 `http://localhost:8787`）；浏览器写操作必须同源，HTTPS Cookie 始终 Secure，不信任任意 X-Forwarded-Proto/X-Forwarded-For。代理共享 socket 限额，账号另有持久化临时退避。密码12–128 Unicode字符，不规范化；异步 scrypt N131072/r8/p1，最多2并发、8等待。
+
+**所有者离线迁移 / 恢复：**先停止旧容器及所有写入进程，完整备份整个数据目录并记录账号、余额、日志、作品、沙箱账本和三条历史未知记录的不变量。优先在从未挂载到运行服务的隔离可写迁移副本上演练；旧容器停止及完整备份仍须先核验。CLI在隐藏输入/哈希后及rename前重新核验原文件内容和文件标识，变化即中止（辅助防陈旧写入，不代替离线排他）。仅所有者在交互终端运行新镜像（禁止网络）：`docker run --rm -it --network none -v /OWNER/DATA:/data IMAGE node deploy/bootstrap-admin.js /data EXISTING_ADMIN_EMAIL`。密码由隐藏 TTY 输入两次；不得通过 argv/env/文件/聊天传递。只能选已有启用管理员，不能创建或提升账号。迁移原子替换 v1→v2 并清空旧会话，保留余额、角色、日志、沙箱及文件；服务拒绝直接加载 v1。CLI和新服务独占 `.writer-lock`，已有锁一律拒绝，异常退出残留锁必须在确认无存活写入者后由所有者调查处理。旧版服务不识别锁，必须先真正停止并核验容器 !Running，不能依赖锁检测旧服务。v1迁移要求在TTY输入 `OLD SERVICE STOPPED`；此声明仅为操作防护，不是对旧写入进程的技术检测或排他保证。v2锁冲突不能用声明覆盖。
+
+新空库的 ADMIN_EMAIL 仅创建待设置密码账号，不授予登录权；之后环境变量不再恢复或提升管理员。管理员每次输入当前密码签发24小时一次性激活/重置令牌，先线下核验收件人再私下交付；仅存令牌摘要。重新签发立即废除旧密码、旧令牌和目标会话；不可向自己或最后可登录管理员发重置。用户手动输入令牌，或使用 `/#activate=TOKEN`（禁止查询串），页面立即清除片段。修改密码必须验证当前密码，撤销其他会话并轮换当前会话。不要截图/日志记录一次性令牌。浏览器不存密码或激活令牌。
+
+认证迁移后禁止以旧邮箱免密程序或旧数据快照回退开放访问。本里程碑不启用生产支付；目标运行时容量/迁移演练和独立安全审查仍为发布门槛。
+
 ## 计费口径
 
 ### 混合通道（`IMAGE_PROVIDER_MODE=cpa`）
@@ -24,6 +40,14 @@
 - `gpt-image-2-official` 使用 45 个实际像素尺寸的 low/medium/high 精确价格表。合法页面组合必须有精确价格；供应商返回的实际 `data.cost` 仍是最终结算依据，`data.credits_cost` 仅作供应商 Credits 展示，不能代替美元 cost 参与本项目结算。
 - 结算时实际成本超过预扣、且余额不足以补齐时，差额记为该日志的 `balanceUnderpaidMicros`（欠费）。管理员通过 `POST /api/admin/users/:email/balance` 充值（`deltaMicros>0`）时，充值后会自动按 `createdAt` 从旧到新抵扣该用户所有未清 `balanceUnderpaidMicros`：能扣多少扣多少、余额不为负；被抵扣的日志记 `debtCollectedMicros`/`debtCollectedAt` 并把 `balanceUnderpaidMicros` 减到位，本次 `balance_adjustment` 日志记录 `collectedDebtMicros` 总额。此抵扣只搬动已欠金额、不改变任何计价数字或历史结算。
 - `gpt-image-2` 与 `gpt-image-2-official` 的服务端参数校验均接受 `n=1~4`。官方模型仍按一个上游多图任务提交；便宜渠道仅在 `QUICK_BATCH_ENABLED=true` 时把 `n>1` 拆成多个并发单图任务，默认关闭。批次成员都是普通 `type:'generation'` 消费记录，通过 `batchId`、`batchIndex`、`batchSize` 关联；每个成员独立保留 `n=1` 计价快照和每张 300000 micros 下限，批次 DTO 只在提交、批次查询和用户历史接口中临时合成。官方渠道还支持 `mask_url` 局部重绘，但当前产品没有提供该功能，不能把“上游支持”误写成“本项目已支持”。
+
+## 2.6 创作批次（当前实现，发布须另行授权）
+
+- Flare、Sunburst 创作支持 1–4 张；编辑页固定 1 张。每张都是独立的上游 `n=1` 请求，**不是**把供应商参数直接改成 `n=4`。以下快速／历史官方渠道章节不代表 2.6 的执行方式。
+- 先确认整批固定总价，再一次性原子预扣并接纳全部子任务；单张当前 v6 报价不变，总价为单张报价 × 张数。每张保留自己的报价、执行标识、结果及结算记录。
+- 相同账号、相同请求编号、相同参数返回原批次；改变张数或参数返回 409。部分成功保留成功作品；确定失败只退该张，未知结果保持待核查，不自动重发或退款。重启后直接 Images 不重发，已有 Responses ID 只允许 GET 恢复。
+- `POST /api/image-quotes` 多张报价返回 `requestedCount`、`unitMicros`、`totalMicros`、`pricingVersion`；提交及 `GET /api/api-market/v1/batches/:id` 返回按原索引排列的独立子任务。账户工作区仍按整批计一个活跃请求名额。
+- `maxImagesPerApplicationRequest=4` 是平台拆分批次的上限，供应商单次执行的 `maxImagesPerRequest` 仍为 1。快速批次开关不控制 2.6 批次。单张及历史已接纳任务不改价、不改执行快照。
 
 ## 快速批量行为与接口
 
@@ -53,13 +77,14 @@
 
 - 先上传底图，或从作品库/生成结果选择“编辑此图”。画笔、矩形、椭圆标注会和底图合成一张图片，作为请求中的 **图 1**；不使用 `mask_url`。
 - 编辑页的“参考图（可选）”支持多选上传或粘贴 PNG/JPEG/WebP，并显示缩略图和图号。额外参考图从 **图 2** 开始，不叠加到画布，不与创作页参考图混用。例如：“把图 1 绿色框中的椅子替换成图 2 的款式，其他区域不变。”
-- 底图必须有；额外参考图和标注都可省略。额外最多 15 张，单张 ≤5MB，合成底图与参考图合计 ≤18MB；完整 JSON 请求体仍受 24MB 上限约束。超限时提交前提示，不发起收费请求。
+- 底图必须有；额外参考图和标注都可省略，额外最多15张。快速模型维持单张≤5MiB、底图和参考图合计≤18MiB、JSON≤24MiB。官方Flare/Sunburst仅静态PNG/JPEG/WebP，逐张暂存上传再传Files ID，单张≤10MiB、含蒙版合计≤100MiB；超过4000万像素等比缩小并提示，源图解码安全上限1.6亿像素。
+- 官方局部重绘使用独立alpha PNG蒙版，支持画笔、矩形、椭圆、擦除、撤销和草稿/任务输入恢复。蒙版仅作引导，不保证严格边界；普通标注修改由用户明确选择后将笔迹合到底图，三个当前渠道均支持；它不是原生markup参数。原生markup在Responses契约未核实前仍禁用。
 - 多图时自动附加图片用途说明；它不受“自动附加标注说明”开关控制，且计入最终 8000 字符上限。删除图片会重新排列图号，需核对修改说明中的引用。
 - 更换底图会在确认并成功载入后清空旧标注和参考图；取消或载入失败保留原编辑。注销/切换账号会清空编辑状态，未完成的旧账号图片读取不会回填。
 
 ## 访问边界
 
-当前登录仅校验邮箱白名单，**不验证邮箱所有权**：知道已允许邮箱的人可以取得该账号会话，管理员邮箱同理。它不是密码或验证码认证。不要把邮箱白名单当作身份安全边界；不可信网络访问需另设可靠访问控制。此次整理不更改登录政策或自动添加密码。
+当前登录必须验证账号密码，无公开注册或邮箱免密回退。密码证明持有凭据，不自动证明邮箱所有权；管理员签发激活令牌前须线下核验收件人。登录、管理员签发和修改密码共用验证者账号的持久化临时退避；冷却期内尝试不会延长冷却。
 
 ## 本地验证
 
@@ -177,4 +202,10 @@ NAS 部署时应继续使用宿主绝对路径 `/volume2/docker/gpt-image-2/data
 6. 使用同一快照副本验证新镜像可启动、历史用户和账目可读取、旧图片可访问、新任务可完整结算。
 7. 验证通过后，再按已验证的 UID/GID 和权限策略准备正式切换副本、切换生产容器，并保留旧镜像和只读原始快照直到观察期结束。
 
-需要回滚时，先停止新容器，恢复旧镜像及原启动参数，并将 `/data` 指向升级前的一致快照。不要让新旧版本同时写同一个数据目录，也不要把升级后的部分文件与升级前快照混合恢复。
+需要回滚时，先停止写入并保留完整当前数据。认证迁移后只能使用兼容v2密码认证的修复镜像，禁止恢复旧邮箱免密访问。若未来已产生真实支付订单，禁止恢复支付前快照；必须保留最新订单/事件/余额权威并由所有者对账恢复。本里程碑不启用生产支付。不要让新旧版本同时写同一个数据目录，也不要混合不同快照文件。
+
+## Alipay sandbox recharge (not production ready)
+
+Disabled by default. Production payment is unconditionally unavailable pending owner identity-verification and product eligibility decisions. `ALIPAY_MODE=sandbox` additionally requires a verified project-root `.alipay-sandbox.json` preserving the original nested schema: raw `appIds[0].appId`, `appPrivatePkcsKey` (PKCS1), `alipayPublicKey`, `appPublicKey`, and `sandboxAccounts.partner.userId`, plus `ALIPAY_LOCAL_ORIGIN` pointing to the actual localhost HTTP server. Incomplete official metadata fails closed; do not fabricate keys. The runtime maps the same nested application directly and requires a current-user-owned regular file with permissions 0600. Nested runtime mapping and SDK initialization were verified without outputting credentials; this does not prove a payment succeeded.
+
+The recharge entry is beside the signed-in balance only when configuration validates. Sandbox balances are separate and cannot pay for image generation. Fixed tiers are 0.01/10/30/50 yuan. Return parameters never establish payment. No public notify URL is configured locally; verified query is the fallback. Admins can refund only their own sandbox orders, full amount only. An unknown refund freezes test credit durably; retry reuses the request ID, and refund query confirms success (wait at least ten seconds). There is deliberately no automatic unfreeze after ambiguous network outcomes. No real payment or official sandbox payment has been verified.

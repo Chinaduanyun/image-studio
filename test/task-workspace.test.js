@@ -40,7 +40,7 @@ function seedStore({ balanceMicros = 10000000, secondUser = false } = {}) {
     data.users['other@example.com'] = { email: 'other@example.com', active: true, balanceMicros };
     data.sessions.otherToken = { email: 'other@example.com', createdAt: new Date().toISOString(), expiresAt: '2999-01-01T00:00:00.000Z' };
   }
-  saveDataStore(data);
+  require('./auth-fixture.cjs').saveFixture(data);
   return data;
 }
 
@@ -101,7 +101,7 @@ test('feed groups batches, conservatively retains unsettled and hidden unknown, 
       log('local', { createdAt: '2027-01-02T00:00:00Z', imageFiles: [{ fileName: 'output.png', originalUrl: 'https://private.test' }], inputFiles: [{ fileName: 'input.png', secret: 'SECRET' }] }),
       ...Array.from({ length: 25 }, (_, index) => log(`recent_${index}`))
     ];
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     assert.equal(activeRequestCount(data, 'user@example.com'), 3);
     const feed = taskWorkspace(data, 'user@example.com');
     assert.equal(feed.activeCount, 3);
@@ -116,7 +116,7 @@ test('feed groups batches, conservatively retains unsettled and hidden unknown, 
     assert.equal(JSON.stringify(feed).includes('private.test'), false);
     assert.equal(JSON.stringify(feed).includes('foreign'), false);
     assert.equal(JSON.stringify(feed).includes('ledger'), false);
-    assert.deepEqual(feed.tasks.find((task) => task.id === 'local').inputFiles, [{ fileName: 'input.png', url: '/api/stored-images/input.png' }]);
+    assert.deepEqual(feed.tasks.find((task) => task.id === 'local').inputFiles, [{ fileName: 'input.png', url: '/api/stored-images/input.png', previewUrl: '/api/stored-images/thumb/input.png', editable: true }]);
     const res = responseCapture();
     await handleMe(request('GET'), res, '/api/me/tasks', new URL('http://localhost/api/me/tasks'));
     assert.equal(res.statusCode, 200);
@@ -171,7 +171,7 @@ test('single unknown and terminal-unsettled requests occupy slots until conserva
   await withDataDir(async () => {
     const data = seedStore();
     data.spendLogs = Array.from({ length: 3 }, (_, index) => ({ id: `single_${index}`, type: 'generation', email: 'user@example.com', clientRequestId: `single-key-${index}`, status: index === 0 ? 'completed' : 'submission_unknown', settled: false, hiddenFromHistory: true }));
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const res = responseCapture();
     await handleGeneration(request('POST', { model: 'gpt-image-2', prompt: 'single', size: '1:1', resolution: '1k', n: 1 }, 'userToken', { 'idempotency-key': 'blocked-single' }), res, CONFIG);
     assert.equal(res.statusCode, 409);

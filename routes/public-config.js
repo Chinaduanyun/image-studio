@@ -23,6 +23,7 @@ function handlePublicConfig(req, res) {
 
   sendJson(res, 200, {
     features: { quickBatchEnabled: QUICK_BATCH_ENABLED, hybridImages: process.env.IMAGE_PROVIDER_MODE === 'cpa', marketFallbackEnabled: Boolean(require('../lib/market-image').marketConfig()) },
+    officialImages: require('../lib/openai-image-runtime').getOpenAIImageRuntime().capabilities,
     pricing: {
       version: pricingConfig.version,
       currencyRate: pricingConfig.currencyRate,
@@ -33,7 +34,15 @@ function handlePublicConfig(req, res) {
       modelProfiles: pricingConfig.modelProfiles,
       simplePriceMap: SIMPLE_PRICE_MAP,
       sizeResolutionMap: SIZE_RESOLUTION_MAP,
-      officialPriceMap: OFFICIAL_PRICE_MAP
+      officialPriceMap: OFFICIAL_PRICE_MAP,
+      directFixedV2:require('../lib/openai-images-pricing').FORMAT_POLICY,
+      directFixed: {
+        version:require('../lib/openai-images-pricing').PRICING_VERSION,
+        qualityCoefficients:require('../lib/openai-images-pricing').APPROVED_COEFFICIENTS,
+        floors:require('../lib/openai-images-pricing').FLOORS_RMB_MICROS,
+        grid:{low:16,medium:24,high:48},outputUsdMicrosPerToken:30,
+        platformCoversInputAndMainModel:true
+      }
     },
     limits: { maxActiveRequests: maxActiveRequests() },
     progress: progressConfig

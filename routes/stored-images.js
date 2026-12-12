@@ -5,6 +5,7 @@ const { send, sendJson } = require('../lib/http-utils');
 const { loadDataStore, getImageStoreDir } = require('../lib/store');
 const { requireSession, sendAuthError } = require('../lib/auth');
 const { getImageContentType } = require('../lib/image-store');
+const { inspectMedia } = require('../lib/image-media');
 const { validThumbnailSourceName, prepareThumbnail, publishThumbnail } = require('../lib/image-thumbnails');
 
 async function handleThumbnail(req, res, pathname) {
@@ -31,6 +32,7 @@ async function handleThumbnail(req, res, pathname) {
     const matches = String(req.headers['if-none-match'] || '').split(',').some((value) => value.trim().replace(/^W\//, '') === prepared.etag || value.trim() === '*');
     send(res, matches ? 304 : 200, matches ? undefined : prepared.buffer, 'image/webp', headers);
   } catch (error) {
+    if (error.code === 'STORE_COMMIT_UNCERTAIN' || !require('../lib/store').getDataStoreReadiness().ready) throw error;
     const status = error.status || (error.code === 'ENOENT' ? 404 : 500);
     send(res, status, status === 404 ? 'Not Found' : 'Thumbnail unavailable');
   }
@@ -78,7 +80,20 @@ async function handleStoredImage(req, res, pathname) {
     return;
   }
 
-  fs.readFile(normalizedPath, (error, dataBuffer) => {
+  let error, dataBuffer;
+  try {
+    const dir=fs.lstatSync(getImageStoreDir());
+    if(!dir.isDirectory()||dir.isSymbolicLink())throw new Error('Unsafe directory');
+    const fd=fs.openSync(normalizedPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+    try {
+      const stat=fs.fstatSync(fd);
+      if(!stat.isFile()||stat.size>50*1024*1024)throw new Error('Unsafe file');
+      dataBuffer=await new Promise((resolve,reject)=>fs.readFile(fd,(err,bytes)=>err?reject(err):resolve(bytes)));
+      if(dataBuffer.length>50*1024*1024)throw new Error('File too large');
+    } finally {fs.closeSync(fd);}
+    if(/\.(svg|gif)$/i.test(fileName))await inspectMedia(dataBuffer,{profile:'image26-result-v1',expectedFormat:fileName.split('.').at(-1).toLowerCase()});
+  } catch(cause){error=cause;}
+  {
     // Disk I/O can finish after logout, disablement or a durable delete tombstone.
     // Re-read the authoritative store immediately before releasing any bytes.
     const latest = loadDataStore();
@@ -96,9 +111,14 @@ async function handleStoredImage(req, res, pathname) {
       return;
     }
     send(res, 200, dataBuffer, getImageContentType(fileName), {
-      'Cache-Control': 'no-store'
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...(/\.svg$/i.test(fileName) ? {
+        'Content-Disposition': `attachment; filename="${fileName.replace(/[^A-Za-z0-9_.-]/g,'_')}"`,
+        'Content-Security-Policy': "sandbox; default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+      } : {})
     });
-  });
+  }
 }
 
 module.exports = {

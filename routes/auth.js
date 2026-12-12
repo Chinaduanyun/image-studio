@@ -1,69 +1,36 @@
-const { normalizeEmail } = require('../lib/common');
 const { sendJson, readJsonBody } = require('../lib/http-utils');
 const { withDataStoreMutation } = require('../lib/store');
-const { publicUser, createSession, setSessionCookie, getBearerToken, clearSessionCookie } = require('../lib/auth');
-
-async function handleLogin(req, res) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: { message: 'Method Not Allowed' } });
-    return;
-  }
-
-  const body = await readJsonBody(req);
-  const email = normalizeEmail(body.email);
-  if (!email) {
-    sendJson(res, 400, { error: { message: '请输入邮箱。' } });
-    return;
-  }
-
-  const result = await withDataStoreMutation((data) => {
-    const user = data.users[email];
-    if (!user || user.active === false) {
-      return { status: 401, error: '邮箱未在允许访问列表中。' };
-    }
-
-    const token = createSession(data, email);
-    return { status: 200, token, user: publicUser(user) };
-  });
-  if (result.error) {
-    sendJson(res, result.status, { error: { message: result.error } });
-    return;
-  }
-
-  setSessionCookie(res, result.token, req);
-  sendJson(res, 200, { token: result.token, user: result.user });
-}
-
-async function handleLogout(req, res) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { error: { message: 'Method Not Allowed' } });
-    return;
-  }
-
-  const token = getBearerToken(req);
-  if (token) {
-    await withDataStoreMutation((data) => {
-      delete data.sessions[token];
-    });
-  }
-  clearSessionCookie(res, req);
-  sendJson(res, 200, { ok: true });
-}
-
+const { setSessionCookie, getBearerToken, clearSessionCookie } = require('../lib/auth');
+const { allowedMutation } = require('../lib/auth-origin');
+const service = require('../lib/auth-service');
+const registration = require('../lib/registration-invitations');
 async function handleAuth(req, res, pathname) {
-  if (pathname === '/api/auth/login') {
-    await handleLogin(req, res);
-    return;
+  res.setHeader?.('Cache-Control', 'no-store');
+  if (pathname === '/api/auth/registration-invites' && req.method === 'GET') {
+    const { status, ...response } = registration.list(req);
+    return sendJson(res, status, response.error ? { error: { message: response.error } } : response);
   }
+  const action = { '/api/auth/register': registration.register, '/api/auth/registration-invites': body => registration.create(req, body), '/api/auth/registration-invites/revoke': body => registration.revoke(req, body), '/api/auth/login': service.login, '/api/auth/redeem': service.redeem, '/api/auth/issue': body => service.issue(req, body), '/api/auth/change': body => service.change(req, body) }[pathname];
+  if (!action && pathname !== '/api/auth/logout') return sendJson(res, 404, { error: { message: '不支持的认证接口。' } });
+  if (req.method !== 'POST') return sendJson(res, 405, { error: { message: 'Method Not Allowed' } });
+  if (!allowedMutation(req)) return sendJson(res, 403, { error: { message: '请求来源无效。' } });
+  if (!service.rateLimit(req)) return sendJson(res, 429, { error: { message: '认证失败或暂不可用。' } });
   if (pathname === '/api/auth/logout') {
-    await handleLogout(req, res);
-    return;
+    const token = getBearerToken(req);
+    await withDataStoreMutation(data => { delete data.sessions[token]; });
+    clearSessionCookie(res, req);
+    return sendJson(res, 200, { ok: true });
   }
-  sendJson(res, 404, { error: { message: '不支持的认证接口。' } });
+  const body = await readJsonBody(req, 4096);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return sendJson(res, 400, { error: { message: '请求无效。' } });
+  if (['/api/auth/register', '/api/auth/registration-invites', '/api/auth/registration-invites/revoke'].includes(pathname)) {
+    const keys = pathname === '/api/auth/register' ? ['token', 'email', 'password'] : pathname.endsWith('/revoke') ? ['id'] : ['password'];
+    if (Object.keys(body).some(key => !keys.includes(key))) return sendJson(res, 400, { error: { message: '请求无效。' } });
+  }
+  const result = await action(body);
+  if (result.error) return sendJson(res, result.status, { error: { message: result.error, ...(result.code ? { code: result.code } : {}) } });
+  if (result.token) setSessionCookie(res, result.token, req);
+  const { status, ...response } = result;
+  sendJson(res, status, response);
 }
-
-module.exports = {
-  handleLogin,
-  handleLogout,
-  handleAuth
-};
+module.exports = { handleAuth, handleLogin: (req, res) => handleAuth(req, res, '/api/auth/login'), handleLogout: (req, res) => handleAuth(req, res, '/api/auth/logout') };

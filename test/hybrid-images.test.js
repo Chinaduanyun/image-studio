@@ -1,3 +1,4 @@
+process.env.APP_ORIGIN = 'http://localhost';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,7 +14,7 @@ let png;
 async function fixture() {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hybrid-test-'));
   png = await sharp({ create: { width: 16, height: 12, channels: 3, background: '#338855' } }).png().toBuffer();
-  store.saveDataStore({ version: 1, users: { 'test@staging.invalid': { email: 'test@staging.invalid', active: true, balanceMicros: 900 } }, sessions: {}, spendLogs: [] });
+  require('./auth-fixture.cjs').saveFixture({ version: 1, users: { 'test@staging.invalid': { email: 'test@staging.invalid', active: true, balanceMicros: 900 } }, sessions: {}, spendLogs: [] });
   const log = { id: 'task1', type: 'generation', email: 'test@staging.invalid', estimatedCostMicros: 100, chargedMicros: 100, settled: false, imageUrls: [], imageFiles: [] };
   runner.initializeHybridLog(log);
   await store.withDataStoreMutation((data) => data.spendLogs.push(log));
@@ -58,8 +59,9 @@ for (const kind of ['unknown', 'policy']) test(`${kind} never falls back to anot
 test('unknown local task permits audited admin close and repeated refund is blocked', async () => {
   await fixture();
   await runner.startTask('task1', payload(), { cpa: async () => { throw new ProviderError('unknown', 'timeout'); } });
-  assert.equal(closeSubmissionUnknownWithRefund(store.loadDataStore(), current(), 'admin').ok, true);
-  assert.equal(closeSubmissionUnknownWithRefund(store.loadDataStore(), current(), 'admin').ok, false);
+  const close = () => store.withDataStoreMutation(data => closeSubmissionUnknownWithRefund(data, data.spendLogs.find(log => log.id === 'task1'), 'admin'));
+  assert.equal((await close()).ok, true);
+  assert.equal((await close()).ok, false);
   await runner.startTask('task1', payload(), { cpa: () => assert.fail('late resubmit') });
 });
 test('restart marks submitted task unknown and refunds never-submitted queued task', async () => {

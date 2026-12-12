@@ -10,6 +10,23 @@
   let activePointerId = null;
 
   const MAX_DISPLAY_HEIGHT = 620;
+  ns.editStrokeList = () => ns.state.edit?.mode==='markup' ? (ns.state.edit.markupStrokes ||= []) : ns.state.edit?.mode==='mask' ? (ns.state.edit.maskStrokes ||= []) : (ns.state.edit?.strokes || []);
+  ns.updateEditMode = () => {
+    const edit=ns.state.edit;if(!edit)return;
+    const mode=document.getElementById('editMode'),erase=document.getElementById('editMaskEraseBtn'),note=document.getElementById('editModeNote');
+    if(mode){mode.value=edit.mode||'annotation';mode.disabled=ns.isEditLocked();}
+    if(erase){erase.classList.toggle('hidden',edit.mode!=='mask');erase.disabled=ns.isEditLocked();erase.setAttribute('aria-pressed',edit.maskErase?'true':'false');erase.classList.toggle('is-active',Boolean(edit.maskErase));}
+    const maskMode=edit.mode==='mask';
+    for(const option of Array.from(ns.els?.editModel?.options||[])){
+      if(option.value==='gpt-image-2')option.disabled=maskMode;
+    }
+    if(ns.els?.editSubmitBtn && maskMode && !ns.isDirectModel?.(ns.els?.editModel?.value))ns.els.editSubmitBtn.disabled=true;
+    ns.els?.editColorGroup?.classList.toggle('hidden',maskMode);
+    if(note)note.textContent=edit.mode==='mask'
+      ? '紫色区域是要修改的部分，可用画笔、矩形或椭圆涂选；擦除选区可恢复保留区域。蒙版仅作引导，输出不保证严格贴合边界。底图与蒙版会以相同尺寸的PNG提交。'
+      : edit.mode==='markup' ? '透明标注图层与原图分别提交，不会合并进底图。' : '';
+    if(note && maskMode && !ns.isDirectModel?.(ns.els?.editModel?.value))note.textContent='局部重绘仅支持Flare和Sunburst，请在生成模式中选择其中一个；不会自动切换模型或清除已画内容。';
+  };
 
   function annotationCtx() {
     return ns.els?.editAnnotationCanvas?.getContext?.('2d') || null;
@@ -103,8 +120,25 @@
     const annotation = ns.els?.editAnnotationCanvas;
     const stage = ns.els?.editCanvasStage;
     if (!edit?.image || !base || !annotation) return;
-    const available = Math.max(1, Math.floor(stage?.clientWidth || edit.naturalWidth));
-    const scale = Math.min(available / edit.naturalWidth, MAX_DISPLAY_HEIGHT / edit.naturalHeight);
+    const compact = ns.isMobileLayout?.() === true;
+    if (compact && (!(stage?.clientWidth > 0) || !(stage?.clientHeight > 0))) return;
+    let maxHeight = MAX_DISPLAY_HEIGHT;
+    // Desktop uses a viewport-bounded flex stage; its content height is stable
+    // independently of the canvas, so both layers fit without resize feedback.
+    if (compact || (stage?.clientHeight > 0 && window.matchMedia?.('(min-width: 921px)').matches)) {
+      const style = window.getComputedStyle?.(stage);
+      const padding = value => Number.parseFloat(value) || 0;
+      maxHeight = stage.clientHeight - padding(style?.paddingTop) - padding(style?.paddingBottom);
+      if (!(maxHeight > 0)) return;
+    }
+    let availableWidth = edit.naturalWidth;
+    if (stage?.clientWidth > 0) {
+      const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(stage) : null;
+      const padding = value => { const parsed = Number.parseFloat(value); return Number.isFinite(parsed) ? parsed : 0; };
+      availableWidth = stage.clientWidth - padding(style?.paddingLeft) - padding(style?.paddingRight);
+    }
+    const available = Math.max(1, Math.floor(availableWidth));
+    const scale = Math.min(available / edit.naturalWidth, maxHeight / edit.naturalHeight);
     const displayWidth = Math.max(1, Math.round(edit.naturalWidth * scale));
     const displayHeight = Math.max(1, Math.round(edit.naturalHeight * scale));
     edit.displayWidth = displayWidth;
@@ -127,10 +161,12 @@
   };
 
   // 在给定 ctx 上按 scale（目标宽/原图宽）绘制一条笔画；坐标与线宽都从原图坐标系换算。
-  function drawStroke(ctx, stroke, scale) {
+  function drawStroke(ctx, stroke, scale, mask=false, exporting=false) {
     if (!stroke || !stroke.points?.length) return;
     ctx.save();
-    ctx.strokeStyle = stroke.color;
+    ctx.globalCompositeOperation=mask ? (exporting ? (stroke.erase?'source-over':'destination-out') : (stroke.erase?'destination-out':'source-over')) : 'source-over';
+    ctx.strokeStyle = mask ? (exporting?'#ffffff':'#6557e8') : stroke.color;
+    ctx.fillStyle=ctx.strokeStyle;
     ctx.lineWidth = Math.max(1, stroke.width * scale);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -143,7 +179,7 @@
       ctx.stroke();
     } else if (stroke.tool === 'rect') {
       const [a, b] = [pts[0], pts[pts.length - 1]];
-      ctx.strokeRect(a.x * scale, a.y * scale, (b.x - a.x) * scale, (b.y - a.y) * scale);
+      ctx[mask?'fillRect':'strokeRect'](a.x * scale, a.y * scale, (b.x - a.x) * scale, (b.y - a.y) * scale);
     } else if (stroke.tool === 'ellipse') {
       const [a, b] = [pts[0], pts[pts.length - 1]];
       const cx = ((a.x + b.x) / 2) * scale;
@@ -152,7 +188,7 @@
       const ry = Math.abs(b.y - a.y) / 2 * scale;
       ctx.beginPath();
       ctx.ellipse(cx, cy, Math.max(0.01, rx), Math.max(0.01, ry), 0, 0, Math.PI * 2);
-      ctx.stroke();
+      if(mask)ctx.fill();else ctx.stroke();
     }
     ctx.restore();
   }
@@ -163,8 +199,17 @@
     if (!ctx || !edit) return;
     const scale = displayScale();
     ctx.clearRect(0, 0, edit.displayWidth, edit.displayHeight);
-    for (const stroke of edit.strokes) drawStroke(ctx, stroke, scale);
-    if (preview) drawStroke(ctx, preview, scale);
+    const mask=edit.mode==='mask';
+    if (edit.mode==='markup' && edit.markupImage) ctx.drawImage(edit.markupImage,0,0,edit.displayWidth,edit.displayHeight);
+    if(mask && edit.maskImage){
+      ctx.drawImage(edit.maskImage,0,0,edit.displayWidth,edit.displayHeight);
+      ctx.globalCompositeOperation='source-out';ctx.fillStyle='#6557e8';ctx.fillRect(0,0,edit.displayWidth,edit.displayHeight);ctx.globalCompositeOperation='source-over';
+    }
+    ctx.globalAlpha=1;
+    if(ns.els?.editAnnotationCanvas)ns.els.editAnnotationCanvas.style.opacity=mask?'0.45':'1';
+    for (const stroke of ns.editStrokeList()) drawStroke(ctx, stroke, scale,mask);
+    if (preview) drawStroke(ctx, preview, scale,mask);
+    ctx.globalAlpha=1;
   };
 
   // ---- 指针事件（统一 Pointer Events，支持触屏）----
@@ -191,7 +236,7 @@
   ns.handleEditPointerDown = (event) => {
     const edit = ns.state.edit;
     if (!edit?.image) return;
-    if (ns.state.isBusy || ns.hasPendingGeneration?.()) return;
+    if (ns.isEditLocked()) return;
     if (event.button !== undefined && event.button !== 0) return;
     event.preventDefault?.();
     drawing = true;
@@ -201,6 +246,7 @@
     activeStroke = {
       tool: edit.tool,
       color: edit.color,
+      erase:edit.mode==='mask' && edit.maskErase===true,
       width: ns.strokeWidthForTier(edit.widthTier, Math.min(edit.naturalWidth, edit.naturalHeight)),
       points: [point]
     };
@@ -228,7 +274,7 @@
     const meaningful = stroke.tool === 'brush'
       ? stroke.points.length >= 1
       : stroke.points.length >= 2 && (stroke.points[0].x !== stroke.points[1].x || stroke.points[0].y !== stroke.points[1].y);
-    if (meaningful) ns.state.edit.strokes.push(stroke);
+    if (meaningful) ns.editStrokeList().push(stroke);
     ns.redrawEditAnnotations();
     ns.updateEditControls();
     ns.saveWorkspaceDraft?.();
@@ -245,18 +291,71 @@
   };
 
   ns.undoEditStroke = () => {
-    if (!ns.state.edit?.strokes?.length) return;
-    ns.state.edit.strokes.pop();
+    if(ns.isEditLocked()||!ns.editStrokeList().length)return;
+    ns.editStrokeList().pop();
     ns.redrawEditAnnotations();
     ns.updateEditControls();
     ns.saveWorkspaceDraft?.();
   };
   ns.clearEditStrokes = () => {
-    if (!ns.state.edit?.strokes?.length) return;
-    ns.state.edit.strokes = [];
+    if(ns.isEditLocked()||(!ns.editStrokeList().length && !ns.state.edit?.maskImage && !ns.state.edit?.maskSourceUrl && !ns.state.edit?.markupImage && !ns.state.edit?.markupSourceUrl))return;
+    ns.editStrokeList().splice(0);
+    if(ns.state.edit?.mode==='mask'){ns.state.edit.maskImage=null;ns.state.edit.maskSourceUrl='';}
+    if(ns.state.edit?.mode==='markup'){ns.state.edit.markupImage=null;ns.state.edit.markupSourceUrl='';}
     ns.redrawEditAnnotations();
     ns.updateEditControls();
     ns.saveWorkspaceDraft?.();
+  };
+
+  ns.exportAnnotationBlob = async () => {
+    const edit=ns.state.edit;
+    if(!edit?.image||!edit.naturalWidth||!edit.naturalHeight)throw new Error('当前没有可导出的编辑图像。');
+    if(edit.naturalWidth*edit.naturalHeight>40000000)throw new Error('底图超过4000万像素，请重新上传缩小后再标注。');
+    const canvas=document.createElement('canvas');canvas.width=edit.naturalWidth;canvas.height=edit.naturalHeight;
+    try{
+      const ctx=canvas.getContext('2d');if(!ctx)throw new Error('浏览器无法导出标注图片。');
+      ctx.drawImage(edit.image,0,0,canvas.width,canvas.height);
+      for(const stroke of edit.strokes||[])drawStroke(ctx,stroke,1);
+      const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('标注图片PNG编码失败。')),'image/png'));
+      if(blob.size>10*1024*1024)throw new Error('标注后的PNG超过10MB，请缩小底图后重试；不会静默降低画质。');
+      return blob;
+    }finally{canvas.width=canvas.height=1;}
+  };
+
+  ns.exportMarkupBlobs = async () => {
+    const edit = ns.state.edit;
+    if (edit?.markupSourceUrl && !edit.markupImage) throw new Error('已保存的原生标注尚未恢复，请重试；不会忽略原图层。');
+    if (!edit?.image || (!edit.markupImage && !edit.markupStrokes?.length)) throw new Error('请绘制原生透明标注。');
+    if (!edit.naturalWidth || !edit.naturalHeight || edit.naturalWidth * edit.naturalHeight > 16777216) throw new Error('原生标注底图最多 16777216 像素；不会单独缩放图层。');
+    const canvas = document.createElement('canvas'); canvas.width = edit.naturalWidth; canvas.height = edit.naturalHeight;
+    try {
+      const ctx = canvas.getContext('2d');
+      const encode = () => new Promise((resolve,reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('PNG 编码失败。')), 'image/png'));
+      ctx.drawImage(edit.image,0,0); const base = await encode();
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if (edit.markupImage) ctx.drawImage(edit.markupImage,0,0);
+      for (const stroke of edit.markupStrokes || []) drawStroke(ctx,stroke,1);
+      const markup = await encode();
+      if (base.size > 10*1024*1024 || markup.size > 10*1024*1024) throw new Error('底图或透明图层超过 10MiB。');
+      return {base, markup};
+    } finally {canvas.width = canvas.height = 1;}
+  };
+
+  ns.exportMaskBlobs = async () => {
+    const edit=ns.state.edit;
+    if(edit?.maskSourceUrl&&!edit.maskImage)throw new Error('已保存的蒙版尚未恢复，请重试；不会忽略原选区。');
+    if(!edit?.image||(!edit.maskImage&&!edit.maskStrokes?.some(s=>!s.erase)))throw new Error('请先涂选要修改的区域。');
+    if(edit.naturalWidth*edit.naturalHeight>40000000)throw new Error('底图超过4000万像素，请重新上传，等比缩小后再涂选。');
+    const canvas=document.createElement('canvas');canvas.width=edit.naturalWidth;canvas.height=edit.naturalHeight;
+    const ctx=canvas.getContext('2d');if(!ctx)throw new Error('浏览器无法导出蒙版。');
+    const encode=()=>new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('PNG编码失败。')),'image/png'));
+    ctx.drawImage(edit.image,0,0);const base=await encode();
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(edit.maskImage)ctx.drawImage(edit.maskImage,0,0);else{ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);}
+    for(const stroke of edit.maskStrokes)drawStroke(ctx,stroke,1,true,true);
+    const mask=await encode();canvas.width=canvas.height=1;
+    if(base.size>10*1024*1024||mask.size>10*1024*1024)throw new Error('底图或蒙版的PNG超过10MB，请缩小底图后重试；不会静默降低画质。');
+    return {base,mask};
   };
 
   // ---- 合成到离屏 canvas 并导出 dataURL（按目标尺寸重放原图 + 笔画）----

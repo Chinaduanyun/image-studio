@@ -45,7 +45,7 @@ function harness({ accepted = true, hybridImages = true } = {}) {
       accountEpoch: 1
     },
     els: {
-      model: { value: 'gpt-image-2-official' }, quality: { value: 'low' },
+      model: { value: 'gpt-image-2' }, quality: { value: 'low' },
       aspectRatio: { value: '1:1' }, resolution: { value: '1k' },
       imageCount: { value: '4' }, progressHint: {}
     },
@@ -85,23 +85,23 @@ function assertBackendPrice(ns, settings) {
 }
 
 const editSettings = {
-  model: 'gpt-image-2-official', quality: 'low', n: 1,
+  model: 'gpt-image-2', quality: 'low', n: 1,
   size: '16:9', resolution: '4k', prompt: 'isolated edit'
 };
 
 test('creation 1k x4 versus edit 4k x1: confirmation and submitted settings match backend', async () => {
   const { ns, confirmations, requests } = harness();
-  assert.equal(ns.estimatePrice().totalMicros, 1200000);
+  assert.equal(ns.estimatePrice().totalMicros, 1224000);
   const expected = assertBackendPrice(ns, editSettings);
-  assert.equal(expected.totalMicros, 850000);
+  assert.equal(expected.totalMicros, 756000);
   await ns.runGeneration(editSettings);
   assert.equal(confirmations.length, 1);
-  assert.equal(confirmations[0], '生成 1 张，费用 ¥0.850。继续？');
+  assert.equal(confirmations[0], '生成 1 张，费用 ¥0.756。继续？');
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/api/api-market/v1/images/generations');
   assert.deepEqual(requests[0].body, { ...editSettings, bestEffortAccepted: true });
   assert.equal(Object.hasOwn(editSettings, 'bestEffortAccepted'), false);
-  assert.equal(ns.estimatePrice().totalMicros, 1200000);
+  assert.equal(ns.estimatePrice().totalMicros, 1224000);
 });
 
 test('all five pricing overrides drive policy, price map, quality, pixels and count', async () => {
@@ -125,9 +125,9 @@ test('all five pricing overrides drive policy, price map, quality, pixels and co
 
 test('partial edit overrides and no-argument creation pricing retain their defaults', () => {
   const { ns } = harness();
-  assertBackendPrice(ns, { model: 'gpt-image-2-official', quality: 'low', n: 4, size: '1:1', resolution: '1k' });
-  assert.equal(ns.estimatePrice().totalMicros, 1200000);
-  assert.equal(ns.estimatePrice({ size: '16:9', resolution: '4k', n: 1 }).totalMicros, 850000);
+  assertBackendPrice(ns, { model: 'gpt-image-2', quality: 'low', n: 4, size: '1:1', resolution: '1k' });
+  assert.equal(ns.estimatePrice().totalMicros, 1224000);
+  assert.equal(ns.estimatePrice({ size: '16:9', resolution: '4k', n: 1 }).totalMicros, 756000);
 });
 
 test('cancelled confirmation never submits', async () => {
@@ -141,12 +141,19 @@ test('cancelled confirmation never submits', async () => {
 test('missing submitted model policy fails closed even when creation policy is valid', async () => {
   const { ns, confirmations, requests } = harness();
   ns.els.model.value = 'gpt-image-2';
-  delete ns.state.publicConfig.pricing.modelProfiles['gpt-image-2-official'];
   assert.equal(ns.estimatePrice().ok, true);
-  await ns.runGeneration(editSettings);
+  await ns.runGeneration({...editSettings,model:'missing-model'});
   assert.equal(confirmations.length, 0);
   assert.equal(requests.length, 0);
   assert.equal(ns.state.pendingRequest, undefined);
+});
+
+test('retired restored model cannot reach submission even through runGeneration directly',async()=>{
+  for(const hybridImages of [true,false]) {
+    const {ns,confirmations,requests}=harness({hybridImages});
+    await ns.runGeneration({...editSettings,model:'gpt-image-2-official'});
+    assert.equal(confirmations.length,0);assert.equal(requests.length,0);
+  }
 });
 
 test('non-hybrid submission does not add a confirmation or acceptance field', async () => {

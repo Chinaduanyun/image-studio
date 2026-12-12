@@ -220,6 +220,7 @@ label {
 select,
 textarea,
 input[type="email"],
+input[type="password"],
 input[type="text"],
 input[type="number"] {
   width: 100%;
@@ -233,6 +234,7 @@ input[type="number"] {
 
 select,
 input[type="email"],
+input[type="password"],
 input[type="text"],
 input[type="number"] {
   min-height: 44px;
@@ -344,7 +346,7 @@ input:focus {
   box-shadow: 0 6px 14px rgba(217, 119, 6, 0.18);
 }
 
-.advanced-settings summary {
+.advanced-settings > summary {
   min-height: 48px;
   display: flex;
   justify-content: space-between;
@@ -355,13 +357,13 @@ input:focus {
   font-weight: 900;
 }
 
-.advanced-settings summary span:first-child {
+.advanced-settings > summary span:first-child {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-.advanced-settings summary span:first-child::after {
+.advanced-settings > summary span:first-child::after {
   content: "点击展开";
   border-radius: 999px;
   background: rgba(245, 158, 11, 0.16);
@@ -371,7 +373,7 @@ input:focus {
   font-weight: 900;
 }
 
-.advanced-settings[open] summary span:first-child::after {
+.advanced-settings[open] > summary span:first-child::after {
   content: "点击收起";
 }
 
@@ -1052,12 +1054,12 @@ button.compact,
   content: none;
 }
 
-.advanced-settings summary,
+.advanced-settings > summary,
 #advancedSummary {
   color: var(--muted-strong);
 }
 
-.advanced-settings summary span:first-child::after {
+.advanced-settings > summary span:first-child::after {
   background: rgba(71, 84, 103, 0.1);
   color: var(--muted-strong);
 }
@@ -1352,3 +1354,8 @@ button.danger-button.secondary {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Compact native transport opt-in; keep checkbox intrinsic width. */
+.responses-choice { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.responses-choice input[type="checkbox"] { width: auto; accent-color: #6557e8; }
+.responses-choice span { cursor: help; }

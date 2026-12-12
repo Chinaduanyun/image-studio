@@ -25,7 +25,7 @@ async function fixture(run) {
     for (const email of [EMAIL, OTHER]) data.users[email] = { email, active: true, balanceMicros: 1000 };
     data.sessions.token = { email: EMAIL, expiresAt: '2999-01-01T00:00:00Z' };
     data.sessions.other = { email: OTHER, expiresAt: '2999-01-01T00:00:00Z' };
-    store.saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     fs.mkdirSync(path.join(dir, 'images'));
     await addSource('task', 'task_result_0.png', large);
     await run(dir);
@@ -256,7 +256,7 @@ test('thumbnail unlink failure remains pending and retry removes exact variants/
     try { assert.equal((await remove()).statusCode, 500); } finally { fs.unlinkSync = unlink; }
     const log = store.loadDataStore().spendLogs[0]; assert.ok(log.assetsDeletedAt); assert.equal(log.assetDeletionStatus, 'pending'); assert.equal(log.imageFiles.length, 1);
     await runner.recoverTasks(true, { network: false });
-    assert.equal(log.assetDeletionStatus, 'complete'); assert.equal(log.chargedMicros, 100);
+    assert.equal(store.loadDataStore().spendLogs[0].assetDeletionStatus, 'complete'); assert.equal(store.loadDataStore().spendLogs[0].chargedMicros, 100);
     assert.equal(fs.existsSync(path.join(dir, 'images/task_result_0.png')), false);
     assert.equal(fs.existsSync(path.join(dir, 'images/other.png')), true);
     assert.equal(cacheFiles(dir).length, 2); assert.ok(cacheFiles(dir).includes(`${variant}.unrelated`));

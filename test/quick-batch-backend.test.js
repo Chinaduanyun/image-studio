@@ -58,7 +58,7 @@ function seedStore({ balanceMicros = 10000000, secondUser = false } = {}) {
     data.users['other@example.com'] = { email: 'other@example.com', active: true, balanceMicros };
     data.sessions.otherToken = { email: 'other@example.com', createdAt: new Date().toISOString(), expiresAt: '2999-01-01T00:00:00.000Z' };
   }
-  saveDataStore(data);
+  require('./auth-fixture.cjs').saveFixture(data);
   return data;
 }
 
@@ -344,7 +344,7 @@ test('batch polling is account-isolated before any child refresh', { concurrency
       log.taskId = `private_${index}`;
     });
     data.spendLogs.push(...logs);
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     let calls = 0;
     const restore = installHttpsMock(() => { calls += 1; });
@@ -371,7 +371,7 @@ test('history excludes ledger entries before grouping and pagination without cha
       { ...generation, id: 'hidden', hiddenFromHistory: true },
       { ...generation, id: 'other', email: 'other@example.com' },
       ...batch, generation);
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const before = JSON.stringify(data);
     const storedBefore = fs.readFileSync(path.join(process.env.DATA_DIR, 'app-data.json'), 'utf8');
     const history = getLogsForEmail(data, 'user@example.com');
@@ -409,7 +409,7 @@ test('history groups batch members, tombstones a settled batch, retains audit lo
     inconsistent[0].status = 'processing';
     inconsistent[0].settled = true;
     data.spendLogs.push(...settled, ...pending, ...inconsistent);
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const grouped = getLogsForEmail(data, 'user@example.com');
     assert.equal(grouped.length, 3);
@@ -495,7 +495,7 @@ test('background refresh never applies non-2xx task JSON and backs off terminal 
       id: 'refresh_child', type: 'generation', email: 'user@example.com', taskId: 'refresh_task',
       status: 'submitted', chargedMicros: 306000, settled: false, createdAt: new Date().toISOString()
     });
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
     const specs = [
       { status: 400, body: { data: { status: 'failed' } } },
       { status: 200, body: { data: { status: 'completed', result: { images: [] } } } }
@@ -513,7 +513,7 @@ test('background refresh never applies non-2xx task JSON and backs off terminal 
       assert.equal(stored.chargedMicros, 306000);
       const retryData = loadDataStore();
       retryData.spendLogs[0].nextRefreshAt = '';
-      saveDataStore(retryData);
+      require('./auth-fixture.cjs').saveFixture(retryData);
       await refreshLogsFromUpstream(loadDataStore(), [loadDataStore().spendLogs[0]], CONFIG, 1);
       stored = loadDataStore().spendLogs[0];
       assert.equal(stored.status, 'completed');
@@ -572,7 +572,7 @@ test('refunded closed single generation history is terminal and can be hidden', 
       id: 'refunded_closed', type: 'generation', email: 'user@example.com', status: 'submission_refunded_closed',
       settled: true, chargedMicros: 0, actualCostMicros: 0, imageUrls: [], imageFiles: []
     });
-    saveDataStore(data);
+    require('./auth-fixture.cjs').saveFixture(data);
 
     const response = responseCapture();
     await handleMe(
@@ -594,7 +594,7 @@ test('legacy hide retains files and explicit deletion blocks refresh and task UR
     fs.mkdirSync(path.join(dir, 'images'));
     fs.writeFileSync(path.join(dir, 'images/legacy.png'), 'retained');
     const log = { id: 'legacy', type: 'generation', email: 'user@example.com', taskId: 'legacy-upstream', status: 'completed', settled: true, chargedMicros: 100, imageFiles: [{ fileName: 'legacy.png' }], imageUrls: ['/api/stored-images/legacy.png'], remoteImageUrls: ['https://example.invalid/old.png'] };
-    data.spendLogs.push(log); saveDataStore(data);
+    data.spendLogs.push(log); require('./auth-fixture.cjs').saveFixture(data);
     const hidden = responseCapture();
     await handleMe(request('DELETE'), hidden, '/api/me/logs/legacy', new URL('http://localhost/api/me/logs/legacy'));
     assert.equal(hidden.statusCode, 200);

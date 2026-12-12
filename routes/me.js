@@ -114,11 +114,18 @@ async function handleMe(req, res, pathname, url) {
         if (logs.length !== tombstoned.ids.length) throw new Error('作品已变更。');
         if (logs.some((log) => require('../lib/image-task-runner').isTaskActive(log.id))) return { pending: true };
         completeAssetDeletion(latest, logs);
+        // The unified library action hides only after all asset cleanup succeeds.
+        // Keep the immutable task/account/billing records for operator audit.
+        if(req.headers['x-delete-work']==='true'){
+          const timestamp=new Date().toISOString();
+          for(const log of logs){log.hiddenFromHistory=true;log.deletedAt ||= timestamp;log.cleanupStatus='cleanupComplete';}
+        }
         return {};
       });
       if (result.auth) { sendAuthError(res, result.auth); return; }
       if (result.pending) { sendJson(res, 409, { error: { message: '资产已停止访问，后台写入尚未结束，请稍后重试永久删除。' } }); return; }
-    } catch {
+    } catch (error) {
+      if (error.code === 'STORE_COMMIT_UNCERTAIN' || !require('../lib/store').getDataStoreReadiness().ready) throw error;
       sendJson(res, 500, { error: { message: '资产尚未删除干净，请重试永久删除；未标记为已完成。' } });
       return;
     }

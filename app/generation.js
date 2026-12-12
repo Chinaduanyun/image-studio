@@ -127,12 +127,10 @@
     if (ns.state.progressTimer) window.clearInterval(ns.state.progressTimer);
     ns.state.progressTimer = null;
   };
-  // 判定一次提交是否走"便宜渠道多图 → 拆成多个独立单图任务"的批量路径。
-  // 双保险：提交前可从参数预判（便宜渠道 && n>1 && 快速批量开启），或响应/记录已标记 kind==='batch'。
-  // 官方模型 n>1 是单个上游任务（一个任务出 N 张图），不是批量。
+  // 快速渠道和 2.6 的多图请求均拆成独立单图任务；历史其他官方任务保持原语义。
   ns.isBatchSubmission = (settings = {}, kind = '') =>
     String(kind).toLowerCase() === 'batch' ||
-    (Number(settings.n) > 1 && settings.model !== 'gpt-image-2-official' && ns.isQuickBatchEnabled());
+    (Number(settings.n) > 1 && (ns.isImage26?.(settings.model) || (settings.model === 'gpt-image-2' && ns.isQuickBatchEnabled())));
   ns.startProgress = (requestedCount = 1, isBatch = false) => {
     ns.stopProgress();
     ns.resetGenerationSteps();
@@ -224,10 +222,11 @@
     if (ns.isOfficialModel()) {
       settings.quality = ns.els.quality.value;
       settings.output_format = ns.els.outputFormat.value;
+      if (ns.isDirectModel?.()) settings.background = ns.els.background?.value || 'auto';
       if (ns.els.outputFormat.value !== 'png') settings.output_compression = Number(ns.els.outputCompression.value);
     }
     if (ns.state.referenceImages.length) settings.image_urls = ns.state.referenceImages.map((item) => item.value);
-    return settings;
+    return ns.extendImageSettings?.(settings) || settings;
   };
   ns.extractTaskId = (result) => result?.task_id || result?.taskId || result?.data?.[0]?.task_id || result?.data?.[0]?.id || result?.data?.task_id || result?.data?.id || result?.id || '';
   ns.extractBatchId = (result) => result?.batch_id || result?.batchId || result?.data?.batch_id || result?.data?.batchId || '';
@@ -480,28 +479,62 @@
 
   // Single paid submission path shared by composer and annotation editor.
   ns.runGeneration = async (settings) => {
+    if (settings?.model === 'gpt-image-2-official' || /^gpt-image-2\.5-/.test(settings?.model || '')) {
+      ns.setStatus('旧模型仅供查看历史记录，请明确选择当前模型后再生成。', 'error');
+      return;
+    }
     if (ns.state.isBusy || (ns.workspaceSubmit && !ns.workspaceSubmit.ready())) return;
     ns.setBusy(true);
     const ownerEmail = ns.state.session?.user?.email;
     const epoch = ns.state.accountEpoch;
     const token = ns.state.session?.token;
     const current = () => epoch === ns.state.accountEpoch && token === ns.state.session?.token && ownerEmail === ns.state.session?.user?.email;
+    const draftRevision = ns.getWorkspaceDraftRevision?.();
+    const draftCurrent = () => current() && draftRevision === ns.getWorkspaceDraftRevision?.();
     const id = ns.createIdempotencyKey();
     let sent = false;
     const save = (task) => ns.workspaceSubmit ? ns.workspaceSubmit.save(task) : ns.savePendingRequest(task, ownerEmail);
     const remove = () => ns.workspaceSubmit ? ns.workspaceSubmit.remove(id) : ns.savePendingRequest(null, ownerEmail);
     try {
       settings = { ...settings };
-      if (ns.state.publicConfig?.features?.hybridImages) {
+      if(!ns.isDirectModel?.(settings.model) && settings.image_urls?.some(value=>/^\/api\/image-inputs\//.test(value)))throw new Error('这些图片按官方模型暂存，请切回官方模型，或在快速模型下重新上传符合5MB/18MB限制的图片。');
+      if(ns.isDirectModel?.(settings.model) && settings.image_urls?.length) {
+        const tokens=[];
+        for(const value of settings.image_urls) {
+          if(!current())return;
+          if(typeof value==='string' && /^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(value))tokens.push(value.split('/').pop());
+          else {
+            const parsed=new URL(value,window.location.href);
+            if(!/^data:image\/(png|jpeg|webp);base64,/i.test(value) && !(parsed.origin===window.location.origin && /^\/api\/stored-images\/[A-Za-z0-9_-]+\.(png|jpg|jpeg|webp)$/.test(parsed.pathname)))throw new Error('官方参考图只允许本地上传或自己的已保存图片。');
+            const response=await fetch(value,{credentials:'same-origin',headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.timeout(30000)});
+            if(!response.ok)throw new Error('参考图读取失败。');
+            const blob=await response.blob();if(!current())return;
+            const input=await ns.uploadDirectInput(blob);
+            if(!current())return;
+            tokens.push(input.token);
+          }
+        }
+        settings.image_inputs=tokens;delete settings.image_urls;
+      }
+      if (ns.isImage26?.(settings.model)) {
+        const quote = await ns.quoteImage26(settings);
+        if (!draftCurrent()) return;
+        if (!window.confirm(`生成 ${settings.n || 1} 张，本次价格 ${ns.formatConfigPrice?.(quote.totalMicros) || ns.formatMicros(quote.totalMicros)}。继续？`)) return;
+        if (!draftCurrent()) return;
+        settings.acceptedPriceMicros = quote.totalMicros;
+        settings.acceptedPricingVersion = quote.pricingVersion;
+        settings.bestEffortAccepted = true;
+      } else if (ns.state.publicConfig?.features?.hybridImages || ns.isDirectModel?.(settings.model)) {
         const price = ns.estimatePrice(settings);
         if (!price.ok || !window.confirm(`生成 ${settings.n || 1} 张，${price.isMaximum ? '最高' : '费用'} ${ns.formatMicros(price.totalMicros)}。继续？`)) return;
         settings.bestEffortAccepted = true;
+        if(ns.isDirectModel?.(settings.model))settings.acceptedPriceMicros=price.totalMicros;
       }
       if ((ns.estimateRequestBodyBytes?.(settings) || 0) > ns.MAX_UPSTREAM_BODY_BYTES) throw new Error('请求超过 24MB，请减少参考图。');
       ns.workspaceSubmit?.capture();
       const task = { id, clientRequestId: id, idempotencyKey: id, ownerEmail, settings, prompt: settings.prompt, status: 'submission_unknown', active: true, requestedCount: settings.n, imageUrls: [], createdAt: new Date().toISOString() };
       await save(task);
-      if (!current()) return;
+      if (!draftCurrent()) { await remove(); return; }
       sent = true;
       const response = await ns.submitGeneration(settings, id);
       if (!current()) return;

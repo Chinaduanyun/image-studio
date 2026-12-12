@@ -23,3 +23,10 @@ backup
 backups
 **/backup
 **/backups
+
+.alipay*.json
+**/.alipay*.json
+*.pem
+**/*.pem
+*.key
+**/*.key

@@ -9,9 +9,11 @@ test('parseCookies falls back to the raw value on malformed percent-encoding', (
   assert.equal(cookies.other, '中');
 });
 
-test('isSecureRequest detects https via forwarded proto or encrypted socket', () => {
-  assert.equal(isSecureRequest({ headers: { 'x-forwarded-proto': 'https' } }), true);
-  assert.equal(isSecureRequest({ headers: {}, socket: { encrypted: true } }), true);
+test('isSecureRequest uses canonical origin, never untrusted forwarded headers', () => {
+  process.env.APP_ORIGIN = 'https://example.test';
+  assert.equal(isSecureRequest({ headers: { 'x-forwarded-proto': 'http' } }), true);
+  process.env.APP_ORIGIN = 'http://localhost';
+  assert.equal(isSecureRequest({ headers: {}, socket: { encrypted: true } }), false);
   assert.equal(isSecureRequest({ headers: { 'x-forwarded-proto': 'http' } }), false);
   assert.equal(isSecureRequest(undefined), false);
 });
@@ -23,15 +25,19 @@ function captureSetCookie(run) {
 }
 
 test('session cookies append Secure only over https', () => {
+  process.env.APP_ORIGIN = 'https://example.test';
   const httpsSet = captureSetCookie((res) => setSessionCookie(res, 'tok', { headers: { 'x-forwarded-proto': 'https' } }));
   assert.match(httpsSet, /; Secure$/);
   assert.match(httpsSet, /HttpOnly/);
 
+  process.env.APP_ORIGIN = 'http://localhost';
   const httpSet = captureSetCookie((res) => setSessionCookie(res, 'tok', { headers: {} }));
   assert.doesNotMatch(httpSet, /Secure/);
 
+  process.env.APP_ORIGIN = 'https://example.test';
   const httpsClear = captureSetCookie((res) => clearSessionCookie(res, { socket: { encrypted: true } }));
   assert.match(httpsClear, /; Secure$/);
+  process.env.APP_ORIGIN = 'http://localhost';
   const httpClear = captureSetCookie((res) => clearSessionCookie(res, { headers: {} }));
   assert.doesNotMatch(httpClear, /Secure/);
 });

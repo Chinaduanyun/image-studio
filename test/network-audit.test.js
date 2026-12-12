@@ -266,7 +266,7 @@ test('real bounded Market transport failure leaves synthetic fixed-quote task un
   try {
     const log = { id: 'network_only', type: 'generation', email: 'network@test.invalid', estimatedCostMicros: 100, chargedMicros: 100, settled: false, imageUrls: [], imageFiles: [] };
     runner.initializeHybridLog(log);
-    store.saveDataStore({ version: 1, users: { [log.email]: { email: log.email, balanceMicros: 900 } }, sessions: {}, spendLogs: [log] });
+    require('./auth-fixture.cjs').saveFixture({ version: 1, users: { [log.email]: { email: log.email, balanceMicros: 900 } }, sessions: {}, spendLogs: [log] });
     const calls = marketTransport(t, ({ callback }) => {
       const res = response(); callback(res);
       const chunk = Buffer.alloc(1024 * 1024);

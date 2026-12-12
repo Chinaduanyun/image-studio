@@ -58,6 +58,7 @@
       if (selected) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
     });
+    window.ImageGen?.syncMobileLayout?.();
   }
 
   function focusView(name) {
@@ -65,6 +66,7 @@
     if (!heading) return;
     window.requestAnimationFrame(() => {
       heading.focus({ preventScroll: true });
+      if (window.ImageGen?.isMobileLayout?.() && ['workspace', 'edit'].includes(name)) return;
       heading.scrollIntoView({
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
         block: 'start'
@@ -126,6 +128,8 @@
     if (focus) focusView(name);
   }
 
+  (window.ImageGen = window.ImageGen || {}).activateShellView = activateView;
+
   function handleNavClick(event) {
     const button = event.currentTarget;
     const name = button.dataset.previewNav;
@@ -184,7 +188,9 @@
       const images = row.querySelector('.history-images');
       const empty = row.querySelector('.history-empty');
       const settings = row.querySelector('.history-main > span')?.textContent || '';
-      const ratio = settings.match(/(?:^|\s)(\d+):(\d+)(?:\s|$)/);
+      // The history layout owns cover dimensions when available; settings-only
+      // sizing is a fallback for shells without the history controller.
+      const ratio = !window.ImageGen?.scheduleHistoryMasonry && settings.match(/(?:^|\s)(\d+):(\d+)(?:\s|$)/);
       if (ratio) {
         const width = Number(ratio[1]);
         const height = Number(ratio[2]);
@@ -209,9 +215,25 @@
       }
       appendHistorySummary(row);
     });
+    window.ImageGen?.scheduleHistoryMasonry?.();
   }
 
+  let detailSelectedIndex = 0;
+  const detailAnimation = document.getElementById('previewHistoryPlayAnimation');
+  detailAnimation?.addEventListener('click', () => {
+    const image = detailImages[detailSelectedIndex];
+    if (!image || !/\.gif(?:[?#]|$)/i.test(image.src)) return;
+    const playing = detailAnimation.getAttribute('aria-pressed') === 'true';
+    historyDetailImage.src = playing ? window.ImageGen?.storedImageThumbnailUrl?.(image.src) : image.src;
+    detailAnimation.setAttribute('aria-pressed', String(!playing));
+    detailAnimation.textContent = playing ? '播放动画' : '停止动画';
+  });
+
   function selectDetailImage(index) {
+    detailSelectedIndex = index;
+    detailAnimation?.classList.add('hidden');
+    detailAnimation?.setAttribute('aria-pressed', 'false');
+    if (detailAnimation) detailAnimation.textContent = '播放动画';
     if (!historyDetailImage || !historyDetailEmpty || !historyOpenOriginal) return;
     const image = detailImages[index];
     const hasImage = Boolean(image?.src);
@@ -219,9 +241,13 @@
     historyDetailEmpty.hidden = hasImage;
     historyOpenOriginal.classList.toggle('hidden', !hasImage);
     if (hasImage) {
-      if (historyDetailImage.getAttribute('src') !== image.src) historyDetailImage.src = image.src;
+      const nonRaster = /\.(gif|svg)(?:[?#]|$)/i.test(image.src);
+      const preview = nonRaster ? window.ImageGen?.storedImageThumbnailUrl?.(image.src) : image.src;
+      detailAnimation?.classList.toggle('hidden', !/\.gif(?:[?#]|$)/i.test(image.src));
+      if (historyDetailImage.getAttribute('src') !== preview) historyDetailImage.src = preview;
       historyDetailImage.alt = image.alt || `历史作品图片 ${index + 1}`;
       historyOpenOriginal.href = image.src;
+      if (nonRaster) historyOpenOriginal.setAttribute('download', ''); else historyOpenOriginal.removeAttribute('download');
     } else {
       historyDetailImage.removeAttribute('src');
       historyDetailImage.alt = '';

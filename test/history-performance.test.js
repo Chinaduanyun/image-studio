@@ -156,7 +156,7 @@ for (const assetsOnly of [false, true]) {
         let read = ns.setHistoryLibraryVisible(true); reply(0, [target], true, 100); await read;
         const deleting = deleteItem(ns, '24', assetsOnly);
         assert.equal(pending[1].options.method, 'DELETE');
-        assert.equal(pending[1].url, `/api/me/logs/24${assetsOnly ? '/assets' : ''}`);
+        assert.equal(pending[1].url, '/api/me/logs/24/assets');
         state.historySearch = 'query B'; ns.els.historyFilterSelect.value = 'completed'; ns.handleHistoryFilter();
         const queryB = ns.requestHistoryPage();
         const queryBLogs = includesTarget ? [target, log('23')] : [log('23')];

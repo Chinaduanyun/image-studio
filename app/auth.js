@@ -171,6 +171,10 @@
     }
   };
   ns.resetAccountRuntime = () => {
+    ns.resetMobileLayout?.();
+    ns.resetAdminUi?.();
+    ns.resetPasswordUi?.();
+    if (!ns.state.authRestoring) ns.discardPendingActivation?.();
     ns.state.accountEpoch += 1;
     ns.invalidateReferenceReads?.();
     ns.resetNotifyDedup?.();
@@ -196,7 +200,7 @@
     for (const key of ['historySearchInput', 'adminAddEmail', 'adminAddName']) if (ns.els?.[key]) ns.els[key].value = '';
     if (ns.els?.historyFilterSelect) ns.els.historyFilterSelect.value = 'all';
     if (ns.els?.adminAddBalance) ns.els.adminAddBalance.value = '0';
-    for (const [field, fallback] of Object.entries({ model: 'gpt-image-2', aspectRatio: 'auto', resolution: '1k', quality: 'low', imageCount: '1', outputFormat: 'png', outputCompression: '90' })) {
+    for (const [field, fallback] of Object.entries({ complexity:'low', frameCount:'9', frameDurationMs:'200', svgAuthor:'', svgEffort:'none', editComplexity:'low', editOutputFormat:'png', model: 'gpt-image-2', aspectRatio: 'auto', resolution: '1k', quality: 'low', imageCount: '1', outputFormat: 'png', outputCompression: '90', background: 'auto' })) {
       if (ns.els?.[field]) ns.els[field].value = String(ns.defaults?.[field] ?? fallback);
     }
     ns.resetResult?.();
@@ -206,6 +210,7 @@
     if (ns.els?.referenceFileInput) ns.els.referenceFileInput.value = '';
     ns.updatePromptStats?.();
     ns.renderReferences?.();
+    for (const key of ['useResponses', 'editUseResponses']) if (ns.els[key]) ns.els[key].checked = false;
     // Reset account-owned controls before the next account's preferences/workspace hydrate.
     ns.resetEditState?.();
     if (ns.els?.editUploadInput) ns.els.editUploadInput.value = '';
@@ -214,12 +219,26 @@
     ns.updatePendingUi?.();
   };
   ns.renderAuthState = () => {
-    const loggedIn = Boolean(ns.state.session?.token && ns.state.session?.user);
-    ns.els.loginPanel.classList.toggle('hidden', loggedIn);
+    const restoring = Boolean(ns.state.authRestoring || ns.state.authRestoreError);
+    const loggedIn = !restoring && Boolean(ns.state.session?.token && ns.state.session?.user);
+    if (!loggedIn || !ns.state.session?.user?.isAdmin) ns.resetAdminUi?.();
+    if (typeof document !== 'undefined') {
+      document.getElementById('authRestorePanel')?.classList.toggle('hidden', !restoring);
+      const status = document.getElementById('authRestoreStatus');
+      if (status) status.textContent = ns.state.authRestoreError || '正在恢复登录…';
+      document.getElementById('authRestoreRetry')?.classList.toggle('hidden', !ns.state.authRestoreError);
+    }
+    ns.els.loginPanel.classList.toggle('hidden', loggedIn || restoring);
     ns.els.userBar.classList.toggle('hidden', !loggedIn);
     ns.els.appShell.classList.toggle('hidden', !loggedIn);
     ns.els.adminToggleBtn.classList.toggle('hidden', !ns.state.session?.user?.isAdmin);
     ns.els.adminPanel.classList.toggle('hidden', !loggedIn || !ns.state.session?.user?.isAdmin || !ns.state.adminVisible);
+    if (typeof document !== 'undefined') document.getElementById('sandboxRechargeLink')?.remove();
+    if (loggedIn && (ns.state.session.user.paymentsAvailable || ns.state.session.user.sandboxPaymentsAvailable)) {
+      const link = document.createElement('a');
+      link.id = 'sandboxRechargeLink'; link.href = '/payments'; link.className = 'secondary compact button-link'; link.textContent = '充值'; link.setAttribute('aria-label', '充值');
+      document.getElementById('changePasswordBtn').before(link);
+    }
     if (loggedIn) {
       ns.els.currentUserEmail.textContent = ns.state.session.user.email;
       ns.els.currentUserBalance.textContent = `余额 ${ns.formatMicros(ns.state.session.user.balanceMicros)}`;
@@ -227,6 +246,7 @@
     }
     // 完成通知开关的偏好按账号隔离，登录/切换/恢复会话后按当前账号回显。
     ns.renderNotifyToggle?.();
+    ns.syncMobileLayout?.();
   };
   ns.isAccountContextCurrent = (epoch, token, ownerEmail = '') => Boolean(
     epoch === ns.state.accountEpoch &&
@@ -246,17 +266,20 @@
   };
   ns.handleLogin = async () => {
     const email = ns.els.emailInput.value.trim();
-    if (!email) return ns.setLoginStatus('请输入邮箱。', 'error');
+    const password = ns.els.passwordInput.value;
+    ns.els.passwordInput.value = '';
+    if (!email || !password) return ns.setLoginStatus('请输入邮箱和密码。', 'error');
     const attemptId = (Number(ns.state.loginAttemptId) || 0) + 1;
     ns.state.loginAttemptId = attemptId;
     ns.els.loginBtn.disabled = true;
     ns.els.emailInput.disabled = true;
-    ns.setLoginStatus('正在验证邮箱...', 'loading');
+    ns.setLoginStatus('正在验证账号...', 'loading');
     try {
-      const result = await ns.requestJson('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ email }) });
+      const result = await ns.requestJson('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ email, password }) });
       if (attemptId !== ns.state.loginAttemptId) return;
       if (!result.ok) return ns.setLoginStatus(ns.getErrorMessage(result, `登录失败：HTTP ${result.status}`), 'error');
       if (!result.json?.token || !result.json?.user) return ns.setLoginStatus('登录响应无效（网关未返回有效数据），请稍后重试。', 'error');
+      ns.discardPendingActivation?.();
       ns.resetAccountRuntime();
       ns.state.session = { token: result.json.token, user: result.json.user };
       ns.storeSession(result.json.token, result.json.user);
@@ -286,6 +309,7 @@
     }
   };
   ns.handleLogout = async () => {
+    ns.discardPendingActivation?.();
     ns.state.pollController?.abort();
     try { await ns.requestJson('/api/auth/logout', { method: 'POST' }); } catch {}
     ns.resetAccountRuntime();
@@ -299,22 +323,35 @@
     ns.setLoginStatus('已退出登录。');
     ns.els.emailInput.value = '';
   };
+  ns.settleBootstrapAuth = () => {
+    ns.state.authRestoring = false;
+    ns.state.authIdentitySettled = true;
+    ns.renderAuthState();
+    ns.openPendingActivation?.();
+  };
   ns.restoreSession = async () => {
     const stored = ns.getStoredSession();
     if (stored.email) ns.els.emailInput.value = stored.email;
-    if (!stored.token) return ns.renderAuthState();
-    ns.resetAccountRuntime();
+    if (!stored.token) return ns.settleBootstrapAuth();
     ns.state.session = { token: stored.token, user: null };
     const loadEpoch = ns.state.accountEpoch;
-    const ok = await ns.loadMe();
-    if (!ok) {
-      if (!ns.isAccountContextCurrent(loadEpoch, stored.token)) return;
-      ns.state.session = null;
-      ns.clearStoredSession();
-      ns.renderAuthState();
-      ns.setLoginStatus('登录已失效，请重新输入邮箱。');
+    const result = await ns.requestJson('/api/me');
+    // requestJson already invalidates a current 401; never revive a changed account.
+    if (!ns.isAccountContextCurrent(loadEpoch, stored.token) || ns.getStoredSession().token !== stored.token) {
+      if (result.status === 401 && !ns.state.session && !ns.getStoredSession().token) ns.settleBootstrapAuth();
+      else ns.discardPendingActivation?.();
       return;
     }
+    if (result.status === 403) {
+      ns.clearStoredSession(stored.token);
+      ns.state.session = null;
+      ns.setLoginStatus('登录已失效，请重新输入邮箱。');
+      ns.settleBootstrapAuth();
+      return;
+    }
+    if (!result.ok || !result.json?.user) throw new Error('登录恢复暂不可用，请重试。');
+    ns.state.session.user = result.json.user;
+    ns.settleBootstrapAuth();
     const epoch = ns.state.accountEpoch;
     const token = ns.state.session.token;
     const ownerEmail = ns.state.session.user.email;

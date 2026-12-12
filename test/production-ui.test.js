@@ -149,7 +149,7 @@ test('production page provides every existing DOM binding exactly once', () => {
   const expectedTags = {
     emailInput: 'input', loginBtn: 'button', model: 'select', prompt: 'textarea',
     referenceFileInput: 'input', aspectRatio: 'select', resolution: 'select', imageCount: 'select',
-    advancedSettings: 'details', quality: 'select', outputFormat: 'select', outputCompression: 'input',
+    advancedSettings: 'div', quality: 'select', outputFormat: 'select', outputCompression: 'input',
     runBtn: 'button', clearBtn: 'button', generationSteps: 'ol', resultGrid: 'div',
     historySearchInput: 'input', historyFilterSelect: 'select', previewHistoryDialog: 'dialog',
     previewHistoryDialogClose: 'button', previewHistoryDetailImage: 'img',
@@ -165,11 +165,14 @@ test('production page provides every existing DOM binding exactly once', () => {
 });
 
 test('production page preserves selectable values, progress steps and asset order', () => {
-  assert.deepEqual(selectValues('model'), ['gpt-image-2', 'gpt-image-2-official']);
+  assert.deepEqual(selectValues('model'), ['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2-official']);
+  for (const model of ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']) assert.ok(html.includes(`<option value="${model}" hidden disabled>`));
+  assert.match(html, /<option value="gpt-image-2-official" hidden disabled>/);
+  assert.deepEqual(selectValues('background'), ['auto', 'opaque', 'transparent']);
   assert.deepEqual(selectValues('resolution'), ['1k', '2k', '4k']);
   assert.deepEqual(selectValues('imageCount'), ['1', '2', '3', '4']);
-  assert.deepEqual(selectValues('quality'), ['low', 'medium', 'high']);
-  assert.deepEqual(selectValues('outputFormat'), ['png', 'jpeg', 'webp']);
+  assert.deepEqual(selectValues('quality'), ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(selectValues('outputFormat'), ['png', 'jpeg', 'webp', 'gif', 'svg']);
   assert.deepEqual(selectValues('historyFilterSelect'), ['all', 'completed', 'failed', 'partial', 'active', 'with-reference']);
   assert.deepEqual(
     [...html.matchAll(/\bdata-step="([^"]+)"/g)].map((match) => match[1]),
@@ -180,10 +183,20 @@ test('production page preserves selectable values, progress steps and asset orde
   assert.deepEqual(styles, ['./styles.css', './workspace.css']);
   const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*><\/script>/g)].map((match) => match[1]);
   assert.deepEqual(scripts, [
-    './config.example.js', './app/state.js', './app/dom.js', './app/utils.js', './app/zip.js', './app/pricing.js',
+    './config.example.js', './app/state.js', './app/dom.js', './app/utils.js', './app/zip.js', './app/image-settings.js', './app/pricing.js',
     './app/auth.js', './app/references.js', './app/generation.js', './app/results.js', './app/history.js',
-    './app/admin.js', './app/edit.js', './app/edit-references.js', './app/edit-canvas.js', './app/workspace.js', './app/main.js', './workspace-shell.js'
+    './app/admin.js', './app/edit.js', './app/edit-references.js', './app/edit-canvas.js', './app/workspace.js', './app/mobile-layout.js', './app/main.js', './app/password-ui.js', './app/registration-ui.js', './workspace-shell.js'
   ]);
+});
+
+test('model help reuses reference icon beside title and contains only model differences',()=>{
+  const block=html.slice(html.indexOf('<div class="field preview-model-field">'),html.indexOf('<div class="field field-prompt'));
+  assert.match(block, /model-title-row[\s\S]*<label for="model">生成模式<\/label>[\s\S]*reference-help model-help[\s\S]*<summary aria-label="查看模型区别">i<\/summary>/);
+  assert.match(block,/通过 OpenAI ChatGPT 自动生成图片/);
+  assert.match(block,/相同设置下价格一致/);
+  assert.match(block,/Flare 更注重速度，Sunburst 更注重质量/);
+  assert.doesNotMatch(block,/模型说明|任务编号|后台|系数|主模型|补扣/);
+  assert.match(workspaceCss,/\.preview-model-field select\s*\{\s*width: min\(100%, 290px\)/);
 });
 
 test('production assets contain no preview demo or secret-bearing configuration', () => {
@@ -201,7 +214,8 @@ test('production composer keeps prompt content in natural grid rows', () => {
   assert.match(workspaceCss, /\.preview-composer-scroll\s*\{[\s\S]*?grid-auto-rows:\s*max-content;/);
   assert.match(workspaceCss, /\.preview-prompt-field\s*\{[\s\S]*?min-height:\s*auto;/);
   assert.match(workspaceCss, /\.preview-prompt-field textarea\s*\{[\s\S]*?height:\s*172px;[\s\S]*?max-height:\s*360px;/);
-  assert.doesNotMatch(workspaceCss, /\.preview-prompt-field\s*\{[^}]*min-height:\s*0;/);
+  assert.doesNotMatch(workspaceCss, /(?:^|\n)\.preview-prompt-field\s*\{[^}]*min-height:\s*0;/);
+  assert.match(workspaceCss, /\.mobile-workspace \.preview-prompt-field\s*\{\s*min-height:\s*0;/);
 });
 
 test('production edit toolbar has scoped, accessible control contracts', () => {
@@ -360,12 +374,13 @@ test('admin recovery UI only exposes the explicit refund-and-close action for sa
   assert.match(adminJs, /data-admin-log-action/);
 });
 
-test('history explains why unsafe records cannot be hidden', () => {
+test('unified delete explains unsafe records and has no separate hide action', () => {
   const historyJs = fs.readFileSync(path.join(root, 'app/history.js'), 'utf8');
-  assert.match(historyJs, /批次或其他需关注的记录暂不能隐藏/);
-  assert.match(historyJs, /独立的提交状态未知记录可隐藏，不退款并保留管理员记录/);
-  assert.match(historyJs, /隐藏不会取消任务或退款/);
-  assert.match(historyJs, /账务尚未结清，不能隐藏/);
+  assert.match(historyJs, /任务状态尚未确认，暂不能删除/);
+  assert.match(historyJs, /任务仍在执行，不能删除/);
+  assert.match(historyJs, /账务尚未结清，暂不能删除/);
+  assert.match(historyJs, /删除不会退款/);
+  assert.doesNotMatch(historyJs,/隐藏作品|永久删除图片/);
 });
 
 
@@ -394,4 +409,14 @@ test('user balance never displays capacity or retention banner, including legacy
     assert.equal(els.currentUserBalance.textContent, '余额 12.00');
     assert.equal(els.currentUserEmail.textContent, user.email);
   }
+});
+
+test('every actual index script is explicitly served as JavaScript', async () => {
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(match => match[1].replace(/^\./, ''));
+  for (const script of scripts) {
+    const result = await staticResponse('GET', script);
+    assert.equal(result.statusCode, 200, script);
+    assert.match(result.headers['Content-Type'], /javascript/, script);
+  }
+  assert.equal(getStaticPath('/app/not-allowlisted.js'), null);
 });
