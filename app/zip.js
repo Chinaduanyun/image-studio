@@ -104,16 +104,29 @@
     return EXT_BY_TYPE[clean] || 'png';
   }
 
+  // Both history and live results flatten successful URLs. Only trust a complete
+  // one-image-per-slot mapping; older standalone records have no slot metadata.
+  function zipEntries(urls, children) {
+    const flat = (urls || []).map((url,index) => ({url,index})).filter(item => item.url);
+    if (!Array.isArray(children)) return flat;
+    const slots = children.map((child,position) => ({
+      index: child.index ?? position, url: child.imageUrl || child.imageUrls?.[0]
+    })).filter(item => item.url).sort((a,b) => a.index - b.index);
+    if (slots.length !== flat.length || slots.some(({index,url},i) =>
+      !Number.isSafeInteger(index) || index < 0 || index === slots[i-1]?.index || url !== flat[i].url)) return flat;
+    return slots;
+  }
+
   // 逐张同源(credentials)拉图 → buildZip → createObjectURL 触发下载 {id}.zip → revoke。
   // 个别图 fetch 失败(如未归档的跨域远程 URL)则跳过并在完成提示注明。
-  ns.downloadImagesAsZip = async (id, urls) => {
-    const list = (urls || []).filter(Boolean);
+  ns.downloadImagesAsZip = async (id, urls, children) => {
+    const list = zipEntries(urls, children);
     const safeId = String(id || 'images').replace(/[^\w.-]+/g, '_') || 'images';
     if (!list.length) return ns.setStatus?.('没有可打包下载的图片。', 'error');
     ns.setStatus?.(`正在打包 ${list.length} 张图片...`, 'loading');
     const zipFiles = [];
     let skipped = 0;
-    for (const [index, url] of list.entries()) {
+    for (const {index, url} of list) {
       try {
         const response = await fetch(url, { credentials: 'same-origin' });
         if (!response.ok) { skipped += 1; continue; }

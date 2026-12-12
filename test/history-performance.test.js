@@ -144,6 +144,18 @@ test('other load-more errors do not trigger cursor recovery', async () => {
 });
 
 
+test('history detail targets the displayed URL only, never substitutes another candidate', async () => {
+  const {ns,state} = harness(), calls = [];
+  state.myLogs = [{...log('x'), imageUrls:['A','B','C']}];
+  ns.isEditableImageUrl = url => url !== 'B';
+  ns.startEditFromUrl = url => calls.push(url);
+  ns.addReferenceUrls = urls => calls.push([...urls]);
+  const click = (historyAction, selectedUrl) => ns.handleHistoryClick({target:{closest:()=>({dataset:{historyAction, logId:'x', selectedUrl}})}});
+  await click('edit','C'); await click('reference','C'); await click('edit','B'); await click('edit','stale');
+  await click('reference');
+  assert.deepEqual(calls,['C',['C'],['A','B','C']]);
+});
+
 function deleteItem(ns, id, assetsOnly) {
   return assetsOnly ? ns.handleHistoryClick({ target: { closest: () => ({ dataset: { historyAction: 'delete-assets', logId: id } }) } }) : ns.deleteHistoryLog(id);
 }
@@ -178,6 +190,25 @@ for (const assetsOnly of [false, true]) {
       });
     }
   }
+}
+for (const serverTotal of [76, 77]) {
+  test(`late deletion during append reconciles ambiguous total ${serverTotal} from the head`, async () => {
+    const {ns,state,pending,reply} = harness();
+    const target = {...log('24'), imageUrls:['A']};
+    const first = ns.setHistoryLibraryVisible(true); reply(0,[target],true,100); await first;
+    const deletion = deleteItem(ns,'24',false);
+    state.historySearch = 'new'; ns.handleHistoryFilter();
+    const query = ns.requestHistoryPage(); reply(2,[target,log('23')],true,77); await query;
+    const append = ns.requestHistoryPage({append:true});
+    pending[1].resolve({ok:true}); await deletion;
+    reply(3,[log('22')],true,serverTotal); await append;
+    assert.equal(ns.getHistoryPageState().total,76);
+    assert.deepEqual(Array.from(state.myLogs,x=>x.id),['23','22']);
+    const refresh = ns.ensureHistoryLibrary();
+    assert.ok(pending[4]); assert.doesNotMatch(pending[4].url,/cursor=/);
+    reply(4,[log('23'),log('22')],true,76); await refresh;
+    assert.equal(ns.getHistoryPageState().total,76); ns.setHistoryLibraryVisible(false);
+  });
 }
 for (const filter of ['all', 'completed']) {
   test(`asset deletion under ${filter} preserves audit membership only when matching`, async () => {

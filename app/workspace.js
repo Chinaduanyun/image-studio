@@ -138,11 +138,10 @@
   detailNext.onclick = () => next.onclick();
   next.onclick = async () => {
     if (ns.state.isBusy || restoring || hydrating || editPreparation) return;
-    if (!selected && !draftHydrationError) draft = captureDraft();
-    if (selected && !registry.get(selected)?.taskId && !registry.get(selected)?.batchId && !window.confirm('提交状态未知。原请求和原标识将继续保留，不会重发。确认另开草稿？')) return;
-    if (!confirmDraftReplacement()) return;
+    const unknown = selected && !registry.get(selected)?.taskId && !registry.get(selected)?.batchId;
+    if (!confirmDraftReplacement(unknown)) return;
     const uiContext = context();
-    const specs = draft?.fields || captureDraft().fields;
+    const specs = (selected || draftHydrationError ? draft?.fields : null) || captureDraft().fields;
     draftHydrationError = null;
     draft = { fields: {...specs,useResponses:false}, prompt: '', references: [], edit: null };
     ns.resetEditState?.(); await restoreDraft(); await persist().catch(storageError);
@@ -165,8 +164,25 @@
       retry.disabled = discard.disabled = ns.state.isBusy || restoring || Boolean(hydrating) || Boolean(editPreparation);
     }
   }
-  function confirmDraftReplacement() {
-    return !draftHydrationError || window.confirm('旧草稿底图尚未恢复。此操作会放弃旧草稿（含标注和参考图），任务记录仍保留。继续？');
+  function confirmDraftReplacement(unknown = false) {
+    if (ns.referencesLoading?.() || ns.state.edit?.imageLoading || ns.state.edit?.referencesLoading) {
+      ns.setStatus('正在读取图片，请完成后再替换草稿。', 'error');
+      return false;
+    }
+    // A task snapshot is read-only. Protect the draft behind it, not its prompt.
+    const saved = selected || draftHydrationError ? draft : {
+      prompt: ns.els.prompt.value, editPrompt: ns.els.editPrompt?.value,
+      references: ns.state.referenceImages, edit: ns.state.edit
+    };
+    const edit = saved?.edit;
+    const content = saved?.prompt?.trim() || saved?.editPrompt?.trim() || saved?.references?.length
+      || edit?.sourceUrl || edit?.referenceImages?.length || edit?.strokes?.length || edit?.maskStrokes?.length
+      || edit?.markupStrokes?.length || edit?.maskSourceUrl || edit?.markupSourceUrl;
+    const warnings = [];
+    if (unknown) warnings.push('提交状态未知。原请求和原标识将继续保留，不会重发。');
+    if (draftHydrationError) warnings.push('旧草稿底图尚未恢复。');
+    if (content || draftHydrationError) warnings.push('此操作会替换当前草稿，原提示词、标注和参考图将丢失，任务记录仍保留。');
+    return !warnings.length || window.confirm(`${warnings.join('')}继续？`);
   }
   function promptPreview(value) {
     const letters = Array.from(String(value || '未命名创作').replace(/\s+/g, ' ').trim());
@@ -310,7 +326,10 @@
     if (!confirmDraftReplacement()) return;
     const referenceGeneration = ns.invalidateReferenceReads();
     const c = context(), op = ++revision;
-    const valid = () => current(c) && revision === op && ns.isReferenceGenerationCurrent(referenceGeneration) && !ns.state.isBusy;
+    const draftVersion = ns.getWorkspaceDraftRevision?.();
+    const valid = () => current(c) && revision === op && draftVersion === ns.getWorkspaceDraftRevision?.()
+      && ns.isReferenceGenerationCurrent(referenceGeneration) && !ns.state.isBusy && !ns.referencesLoading?.()
+      && !ns.state.edit?.imageLoading && !ns.state.edit?.referencesLoading;
     try {
       if (!await sync() || !valid()) return;
       const task = registry.get(id) || suppliedTask;
@@ -395,11 +414,13 @@
   };
   ns.applyWorkspaceLocks = () => {
     const locked = ns.state.isBusy || ns.isWorkspaceEditLocked();
-    ns.els.runBtn.disabled = locked || activeCount >= limit || !restored || !ns.estimatePrice().ok;
-    ns.els.runBtn.textContent = selected ? '查看中 · 请新建下一次' : activeCount >= limit ? `进行中请求已达上限 ${limit}` : ns.state.isBusy ? '提交中…' : '生成图片';
+    const reading = ns.referencesLoading?.();
+    ns.els.runBtn.disabled = locked || reading || activeCount >= limit || !restored || !ns.estimatePrice().ok;
+    ns.els.runBtn.textContent = selected ? '查看中 · 请新建下一次' : reading ? '正在读取参考图…' : activeCount >= limit ? `进行中请求已达上限 ${limit}` : ns.state.isBusy ? '提交中…' : '生成图片';
     ns.els.model.title = selected ? '已提交任务的模式不可修改，点击“新建下一次”继续生成。' : '';
     ns.els.prompt.readOnly = ns.isWorkspaceReadOnly();
     for (const field of fields) if (ns.els[field]) ns.els[field].disabled = locked;
+    ns.els.model.disabled = locked || Boolean(reading);
     const countUnsupported = !ns.isOfficialModel() && !ns.isQuickBatchEnabled();
     if (countUnsupported && !selected) ns.els.imageCount.value = '1';
     ns.els.imageCount.disabled = locked || countUnsupported;
@@ -422,8 +443,8 @@
     return useResults();
   };
   ns.workspaceSubmit = {
-    ready: () => !ns.isWorkspaceEditLocked() && activeCount < limit,
-    blockedReason: () => draftHydrationError ? '草稿底图尚未恢复，请重试恢复，或放弃旧草稿后新建。' : activeCount >= limit ? `进行中请求已达上限 ${limit}，可继续编辑草稿，待任务结束后再提交。` : '工作区尚未准备好，请稍候再提交。',
+    ready: () => !ns.referencesLoading?.() && !ns.isWorkspaceEditLocked() && activeCount < limit,
+    blockedReason: () => ns.referencesLoading?.() ? '请等待参考图读取完成。' : draftHydrationError ? '草稿底图尚未恢复，请重试恢复，或放弃旧草稿后新建。' : activeCount >= limit ? `进行中请求已达上限 ${limit}，可继续编辑草稿，待任务结束后再提交。` : '工作区尚未准备好，请稍候再提交。',
     capture: () => { revision++; draft = captureDraft(); },
     save: async (task) => { registry.set(task.id, { ...task, recovery: registry.get(task.id)?.recovery || structuredClone(task) }); await persist(); },
     remove: async (id) => { registry.delete(id); await persist(); },
@@ -486,7 +507,13 @@
       for (const task of feed.json.tasks.filter(t => t.active).slice(0, Math.max(1, limit))) {
         if (!current(c)) return;
         const path = task.batchId ? `batches/${encodeURIComponent(task.batchId)}` : task.taskId ? `tasks/${encodeURIComponent(task.taskId)}` : '';
-        if (path) await ns.requestJson(`/api/api-market/v1/${path}`, { signal: AbortSignal.timeout(20000) });
+        if (!path) continue;
+        try {
+          await ns.requestJson(`/api/api-market/v1/${path}`, { signal: AbortSignal.timeout(20000) });
+        } catch {
+          if (!current(c)) return;
+          ns.setStatus('部分任务刷新暂不可用，将在下一轮查询，不会重新提交。', 'error');
+        }
       }
       if (current(c)) { await persist(); if (!current(c)) return false; ns.updatePendingUi(); return true; }
     } catch (e) { if (current(c)) ns.setStatus('任务同步暂不可用；不会自动重发付费请求。', 'error'); }

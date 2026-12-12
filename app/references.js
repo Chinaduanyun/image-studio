@@ -18,7 +18,25 @@
   const remainingSlots = () => ns.constants.MAX_REFERENCE_IMAGES - ns.state.referenceImages.length;
   const totalReferenceBytes = () => ns.state.referenceImages.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0);
   let referenceGeneration = 0;
-  ns.invalidateReferenceReads = () => { ns.invalidateWorkspaceDraftOperation?.(); return ++referenceGeneration; };
+  let pendingReads = 0;
+  ns.referencesLoading = () => pendingReads > 0;
+  ns.invalidateReferenceReads = () => {
+    ns.invalidateWorkspaceDraftOperation?.();
+    referenceGeneration++;
+    if (pendingReads) { pendingReads = 0; ns.applyWorkspaceLocks?.(); }
+    return referenceGeneration;
+  };
+  // Count whole batches, not individual files: there must be no unlocked gap between reads.
+  const trackReads = read => async (...args) => {
+    const generation = referenceGeneration;
+    pendingReads++;
+    try {
+      ns.applyWorkspaceLocks?.();
+      return await read(...args);
+    } finally {
+      if (generation === referenceGeneration && --pendingReads === 0) ns.applyWorkspaceLocks?.();
+    }
+  };
   ns.isReferenceGenerationCurrent = generation => generation === referenceGeneration;
   const captureAccountContext = () => ({ generation: referenceGeneration, epoch: ns.state.accountEpoch, token:ns.state.session?.token, ownerEmail: ns.state.session?.user?.email || '' });
   const isAccountContextCurrent = (context) => context.generation === referenceGeneration && context.epoch === ns.state.accountEpoch && context.token===ns.state.session?.token
@@ -34,7 +52,7 @@
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(reader.error);
+      reader.onerror = reader.onabort = () => reject(reader.error || new Error('图片读取已取消。'));
       reader.readAsDataURL(file);
     });
   }
@@ -63,7 +81,7 @@
     return ns.isDirectModel?.() ? ns.uploadDirectInput(blob,{epoch:accountContext.epoch,token:accountContext.token,email:accountContext.ownerEmail}) : {value:await fileToDataUrl(blob),bytes:blob.size};
   }
 
-  ns.addReferenceFromUrl = async (url, name = '参考图', accountContext = captureAccountContext()) => {
+  ns.addReferenceFromUrl = trackReads(async (url, name = '参考图', accountContext = captureAccountContext()) => {
     if (ns.isWorkspaceReadOnly?.()) return false;
     if (!isAccountContextCurrent(accountContext)) return false;
     if (remainingSlots() <= 0) {
@@ -95,9 +113,9 @@
     return isAccountContextCurrent(accountContext)
       ? ns.addReferenceImage({ type: 'url', value: text, name, bytes: 0 })
       : false;
-  };
+  });
 
-  ns.addReferenceUrls = async (urls, sourceLabel = '图片') => {
+  ns.addReferenceUrls = trackReads(async (urls, sourceLabel = '图片') => {
     ns.invalidateWorkspaceDraftOperation?.();
     const accountContext = captureAccountContext();
     let added = 0;
@@ -121,7 +139,7 @@
     if (skipped) message.push(`${skipped} 张因数量、格式或大小限制被跳过`);
     ns.setReferenceStatus(`${message.join('，')}。`, added ? 'ok' : 'error');
     return added;
-  };
+  });
 
   ns.renderReferences = () => {
     ns.updatePriceEstimate?.();
@@ -151,7 +169,7 @@
 
   // 校验+入库一批 File（本地选择或剪贴板粘贴共用），逐张套用格式/单张5MB/合计18MB/张数上限。
   // 返回 { added, rejected, aborted }；aborted=true 表示中途账号切换，调用方应放弃后续渲染。
-  ns.addReferenceFileList = async (fileList) => {
+  ns.addReferenceFileList = trackReads(async (fileList) => {
     if (ns.isWorkspaceReadOnly?.()) return false;
     ns.invalidateWorkspaceDraftOperation?.();
     const accountContext = captureAccountContext();
@@ -184,11 +202,12 @@
         const name=item.resized ? `${label}（已等比缩至${item.width}×${item.height}）` : label;
         if (ns.addReferenceImage({...item,name})) added += 1;
       } catch {
+        if (!isAccountContextCurrent(accountContext)) return { added, rejected, aborted: true };
         rejected.push(`${label}：文件读取失败`);
       }
     }
     return { added, rejected, aborted: false };
-  };
+  });
 
   function showReferenceRejections(summary, rejected, added) {
     ns.els.referenceStatus.className = `status reference-status ${added ? '' : 'error'}`.trim();

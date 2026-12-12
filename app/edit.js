@@ -318,9 +318,13 @@
     });
   };
   ns.loadEditImage = (url, kind) => ns.withEditableWorkspace(() => ns.loadPreparedEditImage(url, kind));
-  ns.loadPreparedEditImage = (url, kind, staged) => {
+  function hasEditContent(edit) {
+    return edit && (edit.referenceImages?.length || edit.strokes?.length || edit.maskStrokes?.length
+      || edit.markupStrokes?.length || edit.maskSourceUrl || edit.markupSourceUrl || edit.maskImage || edit.markupImage);
+  }
+  ns.loadPreparedEditImage = (url, kind, staged, confirmedEdit) => {
     if (!ns.els?.editBaseCanvas || ns.isEditLocked()) return;
-    if (ns.state.edit?.referenceImages?.length
+    if (confirmedEdit !== ns.state.edit && hasEditContent(ns.state.edit)
       && !window.confirm('更换底图会清空当前标注和编辑参考图，继续吗？')) return;
     const context = ns.captureEditContext();
     if(ns.isDirectModel?.(ns.els?.editModel?.value) && !staged && !/^\/api\/image-inputs\/upload_[a-f0-9]{48}$/.test(url)){
@@ -335,7 +339,7 @@
           if(!ns.isEditContextCurrent(context))return;
           const item=await ns.uploadDirectInput(blob,{epoch:context.epoch,token:context.token,email:ns.state.session?.user?.email});
           if(!ns.isEditContextCurrent(context))return;
-          context.edit.imageLoading=false;ns.loadPreparedEditImage(item.value,kind,item);
+          context.edit.imageLoading=false;ns.loadPreparedEditImage(item.value,kind,item,context.edit);
         }catch(error){if(ns.isEditContextCurrent(context)){context.edit.imageLoading=false;ns.updateEditControls();ns.setEditEmptyStatus(error.message,'error');}}
       })();
     }
@@ -361,6 +365,7 @@
         ns.setEditEmptyStatus('图片尺寸异常，无法编辑。', 'error');
         return;
       }
+      ns.invalidateWorkspaceDraftOperation?.();
       ns.state.edit = edit;
       if (ns.els?.editReferenceFileInput) ns.els.editReferenceFileInput.value = '';
       ns.setEditReferenceStatus?.(hadReferences ? '已更换底图，旧参考图已清空，请重新添加。' : '');

@@ -11,10 +11,44 @@ function harness() {
     els: { referenceFileInput: element() }, renderReferences() {}, setReferenceStatus() {} };
   const context = vm.createContext({ window: { ImageGen: ns }, FileReader: class { readAsDataURL() { readers.push(this); } } });
   vm.runInContext(fs.readFileSync(require.resolve('../app/references.js'), 'utf8'), context);
-  ns.renderReferences = () => {};
-  return { ns, finish() { const reader = readers.shift(); reader.result = 'data:image/png;base64,AA=='; reader.onload(); } };
+  vm.runInContext(fs.readFileSync(require.resolve('../app/generation.js'), 'utf8'), context);
+  ns.renderReferences = () => {}; ns.setStatus = () => {};
+  ns.state.session.token = 'test';
+  Object.assign(ns.els, { model:{value:'quick'}, prompt:{value:'test'}, imageCount:{value:'1'}, aspectRatio:{value:'1:1'}, resolution:{value:'1k'} });
+  Object.assign(ns, { getImageCount:()=>1, isOfficialModel:()=>false, hasPendingGeneration:()=>false, resetGenerationSteps(){}, setGenerationStep(){}, estimatePrice:()=>({ok:true}), formatMicros:String });
+  return { ns, abort() { readers.shift().onabort(); }, finish(value = 'AA==') { const reader = readers.shift(); reader.result = `data:image/png;base64,${value}`; reader.onload(); } };
 }
 const file = { name: 'reference.png', type: 'image/png', size: 5 };
+test('generation waits for the entire file batch and for concurrent URL reads', async () => {
+  const h = harness(), {ns} = h, calls = [];
+  ns.runGeneration = settings => calls.push(settings);
+  const files = ns.addReferenceFileList([file, file]);
+  h.finish(); await Promise.resolve();
+  assert.equal(ns.state.referenceImages.length, 1);
+  await ns.handleRun(); assert.equal(calls.length, 0);
+  let release;
+  ns.addReferenceFromUrl = () => new Promise(resolve => { release = resolve; });
+  const urls = ns.addReferenceUrls(['A']);
+  h.finish('AQ=='); await files;
+  assert.equal(ns.validate(), false);
+  release(false); await urls;
+  await ns.handleRun(); assert.equal(calls.length, 1);
+  assert.deepEqual(Array.from(calls[0].image_urls), ['data:image/png;base64,AA==','data:image/png;base64,AQ==']);
+});
+test('reader abort releases submit lock and reports rejection', async () => {
+  const h = harness(), read = h.ns.addReferenceFileList([file]);
+  h.abort(); assert.equal((await read).rejected.length,1); assert.equal(h.ns.validate(),true);
+});
+test('failed upload and invalidated old read release only their own lock', async () => {
+  const h = harness(), {ns} = h;
+  const old = ns.addReferenceFileList([file]); ns.clearReferences();
+  assert.equal(ns.validate(), true);
+  ns.isDirectModel = () => true;
+  let fail; ns.uploadDirectInput = () => new Promise((_, reject) => { fail = reject; });
+  const next = ns.addReferenceFileList([file]); h.finish(); await old;
+  assert.equal(ns.validate(), false); fail(new Error('offline')); await next;
+  assert.equal(ns.validate(), true);
+});
 test('reference read generation invalidation discards deferred results and leaves new list untouched', async () => {
   const h = harness();
   const pending = h.ns.addReferenceFileList([file]);

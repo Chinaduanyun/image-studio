@@ -3,6 +3,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../app/workspace.js'), 'utf8');
+for (const switchAccount of [false,true]) {
+  test(`one task timeout isolates the remaining reads and UI, account switch=${switchAccount}`, async () => {
+    const calls = [], tasks = [{id:'a',taskId:'a'}, {id:'b',batchId:'b'}].map(t=>({...t,active:true}));
+    let same = true;
+    const ns = {
+      async requestJson(path, options) {
+        calls.push([path,options.method || 'GET']);
+        if (path === '/api/me/tasks') return {ok:true,json:{activeCount:2,limit:3,tasks}};
+        if (path.endsWith('/a')) { same = !switchAccount; throw new Error('timeout'); }
+      },
+      updatePendingUi:()=>calls.push('ui'), setStatus(){}
+    };
+    const code = source.slice(source.indexOf('  async function refresh(c)'), source.indexOf('  const reset = ns.resetAccountRuntime'));
+    const refresh = vm.runInNewContext(`${code}; refresh`, {ns, AbortSignal, activeCount:0, limit:3, selected:'', registry:new Map(), current:()=>same, adapt:t=>t, persist:async()=>calls.push('persist')});
+    await refresh({});
+    const expected = [['/api/me/tasks','GET'],['/api/api-market/v1/tasks/a','GET']];
+    if (!switchAccount) expected.push(['/api/api-market/v1/batches/b','GET'],'persist','ui');
+    assert.deepEqual(calls,expected);
+  });
+}
 const start = source.indexOf('  function requestInputs(task) {');
 const end = source.indexOf('  async function copyTask', start);
 const requestInputs = vm.runInNewContext(`${source.slice(start, end)}; requestInputs`, { ns: { constants: { MAX_REFERENCE_IMAGES: 16 } } });

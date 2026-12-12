@@ -342,7 +342,7 @@
     if (!old.length) ns.els.myLogsList.innerHTML = '<div class="list-state is-loading">正在加载作品…</div>';
     run.promise = (async () => {
       try {
-        let cursor = append ? page.nextCursor : null, logs = [], envelope, recoveredCursor = false;
+        let cursor = append ? page.nextCursor : null, logs = [], envelope, lastPage, recoveredCursor = false;
         do {
           if (cursor) query.set('cursor', cursor); else query.delete('cursor');
           const result = await ns.requestJson(`/api/me/logs?${query}`, { signal: controller.signal });
@@ -356,7 +356,8 @@
           }
           if (!result.ok || !Array.isArray(result.json?.logs) || !result.json?.page) throw new Error(ns.getErrorMessage(result, '作品库加载失败。'));
           envelope = result.json.page;
-          logs.push(...result.json.logs);
+          lastPage = result.json.logs;
+          logs.push(...lastPage);
           const previousCursor = cursor; cursor = envelope.nextCursor;
           if (!boundary || !envelope.hasMore || logs.some(log => compareHistoryBoundary(log, boundary) >= 0)) break;
           if (!cursor || cursor === previousCursor) throw new Error('分页响应无效，请重试。');
@@ -365,12 +366,19 @@
         const unique = new Map((appendResults ? old : []).map(log => [log.id, log]));
         for (const log of logs) unique.set(log.id, log);
         let reconciled = [...unique.values()], total = envelope.total;
+        let ambiguousTotal = false;
+        const resultPageIds = new Set(lastPage.map(log => log.id));
         for (const [id, assetsOnly] of run.mutations) {
           const patch = patchHistoryItem(reconciled, id, assetsOnly);
-          reconciled = patch.logs; total = Math.max(0, total - Number(patch.removed));
+          reconciled = patch.logs;
+          if (!patch.removed) continue;
+          // Only the last response and its total describe the same snapshot.
+          // An item from an older page may already be absent from that total.
+          if (resultPageIds.has(id)) total = Math.max(0, total - 1);
+          else ambiguousTotal = true;
         }
         ns.state.myLogs = reconciled;
-        page = { status: 'loaded', nextCursor: envelope.nextCursor, hasMore: envelope.hasMore, total, dirty: startedDirtyRevision !== dirtyRevision, error: '' };
+        page = { status: 'loaded', nextCursor: envelope.nextCursor, hasMore: envelope.hasMore, total: ambiguousTotal ? page.total : total, dirty: ambiguousTotal || startedDirtyRevision !== dirtyRevision, error: '' };
         ns.renderMyLogs(); ns.syncHistoryDetail?.();
       } catch (error) {
         if (!valid() || controller.signal.aborted) return;
@@ -505,14 +513,19 @@
     if (!log) return;
     ns.invalidateWorkspaceDraftOperation?.();
     if (action === 'reuse') return ns.copyRequestToDraft ? ns.copyRequestToDraft(log) : applyHistoryLogToForm(log);
-    if (action === 'reference') return ns.addReferenceUrls(log.imageUrls || [], '历史作品');
-    if (action === 'edit') {
-      // 一条记录可能有多张图，取第一张同源已归档（可编辑）的载入；都不可编辑则提示。
-      const editable = (Array.isArray(log.imageUrls) ? log.imageUrls : []).find((url) => ns.isEditableImageUrl?.(url));
-      if (!editable) return ns.setStatus('这条作品的图片未归档或跨域，暂不可编辑。', 'error');
-      return ns.startEditFromUrl(editable, 'stored');
+    if (action === 'reference' || action === 'edit') {
+      const urls = log.assetsDeleted ? [] : log.imageUrls || [];
+      const { selectedUrl } = button.dataset;
+      const url = selectedUrl ?? urls[0];
+      if (!url || !urls.includes(url)) return ns.setStatus('所选图片已不可用，请刷新作品。', 'error');
+      if (action === 'reference' && selectedUrl === undefined) return ns.addReferenceUrls(urls, '历史作品');
+      const media = log.imageFiles?.find(file => file.url === url) || url;
+      if (ns.isEditableMedia?.(media) === false) return ns.setStatus('所选图片格式不支持此操作。', 'error');
+      if (action === 'reference') return ns.addReferenceUrls([url], '历史作品');
+      if (!ns.isEditableImageUrl?.(url)) return ns.setStatus('所选图片未归档或跨域，暂不可编辑。', 'error');
+      return ns.startEditFromUrl(url, 'stored');
     }
-    if (action === 'download-zip') return ns.downloadImagesAsZip(log.batchId || log.batch_id || log.taskId || log.task_id || log.id, log.imageUrls || []);
+    if (action === 'download-zip') return ns.downloadImagesAsZip(log.batchId || log.batch_id || log.taskId || log.task_id || log.id, log.imageUrls || [], log.children);
     if (action === 'regenerate') {
       if (ns.copyRequestToDraft) { await ns.copyRequestToDraft(log); return; }
       if (ns.hasPendingGeneration()) return ns.setStatus('当前任务尚未安全结束，不能创建新的付费请求。请先刷新当前任务。', 'error');

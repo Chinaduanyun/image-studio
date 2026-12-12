@@ -278,6 +278,21 @@ test('base replacement clears references only on successful load, cancel or erro
   assert.match(h.ns.els.editReferenceStatus.textContent, /旧参考图已清空/);
 });
 
+for (const layer of ['strokes', 'maskStrokes', 'markupStrokes', 'maskSourceUrl', 'markupSourceUrl']) {
+  test(`base replacement protects ${layer} alone on cancellation and load failure`, () => {
+    const h = harness(), old = h.ns.state.edit;
+    old[layer] = layer.endsWith('Url') ? image() : [{ x: 1 }];
+    const original = JSON.stringify(old);
+    h.window.confirm = () => false;
+    h.ns.loadEditImage(image(), 'upload'); assert.equal(h.images.length, 0);
+    h.window.confirm = () => true;
+    h.ns.loadEditImage(image(), 'upload'); h.images[0].onerror();
+    assert.equal(JSON.stringify(h.ns.state.edit), original);
+    h.ns.loadEditImage(image(), 'upload'); h.images[1].finish();
+    assert.notEqual(h.ns.state.edit, old); assert.ok(!h.ns.state.edit[layer]?.length);
+  });
+}
+
 test('account reset discards late base FileReader and Image callbacks', () => {
   const h = harness();
   h.ns.els.editUploadInput.files = [file()];

@@ -289,6 +289,16 @@
 
     const topLine = row.querySelector('.history-topline')?.cloneNode(true);
     const main = row.querySelector('.history-main')?.cloneNode(true);
+    const reference = main?.querySelector?.('[data-history-action="reference"]');
+    if (reference) {
+      reference.textContent = '此图作参考';
+      if (detailImages.length > 1) {
+        const all = reference.cloneNode(true);
+        all.textContent = '全部作参考';
+        all.dataset.allImages = 'true';
+        reference.after(all);
+      }
+    }
     historyDetailContent.replaceChildren(...[topLine, main].filter(Boolean));
     if (!topLine && !main) historyDetailContent.textContent = '这条记录暂无可显示的详情。';
 
@@ -344,6 +354,12 @@
       button.dataset.historyAction === action && button.dataset.logId === logId
     ));
     if (!original || original.disabled) return;
+    if (action === 'edit' || (action === 'reference' && !clonedAction.dataset.allImages)) {
+      clonedAction.dataset.selectedUrl = detailImages[detailSelectedIndex]?.src || '';
+      closeHistoryDialog({ restoreFocus: false });
+      void window.ImageGen.handleHistoryClick(event);
+      return;
+    }
     closeHistoryDialog({ restoreFocus: false });
     original.click();
   }

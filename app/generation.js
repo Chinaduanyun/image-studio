@@ -437,6 +437,10 @@
   };
 
   ns.validate = () => {
+    if (ns.referencesLoading?.()) {
+      ns.setStatus('正在读取参考图，请完成后再生成。', 'error');
+      return false;
+    }
     if (!ns.state.session?.token) return ns.setStatus('请先登录。', 'error'), false;
     if (!ns.els.prompt.value.trim()) {
       ns.setStatus('请先输入提示词。', 'error');

@@ -87,6 +87,30 @@ function installHttpsMock(handler) {
 }
 
 
+test('concurrent idle task feeds never replace primary or backup, stale transition survives cold read', async () => {
+  await withDataDir(async dir => {
+    const data = seedStore();
+    data.spendLogs = Array.from({length:1000}, (_,i)=>({id:`task_${i}`,email:'user@example.com',type:'generation',status:'completed',settled:true,createdAt:'2020-01-01'}));
+    Object.assign(data.spendLogs[0],{status:'submitting',settled:false});
+    require('./auth-fixture.cjs').saveFixture(data);
+    const read = async () => {
+      const response = responseCapture();
+      await handleMe(request('GET'),response,'/api/me/tasks',new URL('http://localhost/api/me/tasks'));
+      assert.equal(response.statusCode,200);
+    };
+    const rename = fs.promises.rename; let replacements = 0;
+    fs.promises.rename = (...args) => { replacements++; return rename(...args); };
+    try {
+      await read(); assert.equal(replacements,2);
+      await Promise.all(Array.from({length:6},read)); assert.equal(replacements,2);
+    } finally { fs.promises.rename = rename; }
+    const cold = require('node:child_process').spawnSync(process.execPath,['-e',
+      "process.stdout.write(require('./lib/store').loadDataStore().spendLogs[0].status)"],
+      {cwd:path.resolve(__dirname,'..'),env:{DATA_DIR:dir},encoding:'utf8'});
+    assert.equal(cold.status,0,cold.stderr); assert.equal(cold.stdout,'submission_unknown');
+  });
+});
+
 test('feed groups batches, conservatively retains unsettled and hidden unknown, bounds recent and redacts assets', async () => {
   await withDataDir(async () => {
     const data = seedStore({ secondUser: true });

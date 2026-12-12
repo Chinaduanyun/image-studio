@@ -345,7 +345,7 @@
     const result = ns.state.result;
     const urls = (result?.imageUrls || []).filter(Boolean);
     if (urls.length < 2) return ns.setStatus('当前结果不足 2 张成功图片，无需打包。', 'error');
-    await ns.downloadImagesAsZip(result.batchId || result.taskId || 'result', urls);
+    await ns.downloadImagesAsZip(result.batchId || result.taskId || 'result', result.imageUrls, result.children);
   };
   ns.reuseCurrentResult = () => ns.copyRequestToDraft ? ns.copyRequestToDraft(ns.state.result) : ns.applyResultToForm(ns.state.result);
   ns.useAllCurrentResultsAsReference = async () => {
