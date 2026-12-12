@@ -321,7 +321,7 @@
     if (files.length !== expected+(mask?1:0) || (mask && (files.filter(f=>f.role===auxiliary).length!==1 || files[0]?.role!=='base' || files.at(-1)?.role!==auxiliary))) throw new Error('原请求输入不完整或不可用，未复制。');
     return files;
   }
-  async function copyTask(id, suppliedTask = null) {
+  async function copyTask(id, suppliedTask = null, branch = null) {
     if (ns.state.isBusy || restoring || hydrating || editPreparation) return;
     if (!confirmDraftReplacement()) return;
     const referenceGeneration = ns.invalidateReferenceReads();
@@ -332,12 +332,13 @@
       && !ns.state.edit?.imageLoading && !ns.state.edit?.referencesLoading;
     try {
       if (!await sync() || !valid()) return;
-      const task = registry.get(id) || suppliedTask;
+      const task = branch ? suppliedTask : registry.get(id) || suppliedTask;
       if (!task || task.assetsDeleted) throw new Error('任务输入已删除或不可用');
       const references = [];
       for (const file of requestInputs(task)) {
         const ref = await fetchInput(file, c,ns.isDirectModel?.(task.model));
         if (!valid()) return;
+        if (branch) ref.studioParent = branch;
         references.push(ref);
         const totalLimit=ns.isDirectModel?.(task.model)?100*1024*1024:ns.constants.MAX_REFERENCE_TOTAL_BYTES;
         if (references.reduce((sum, item) => sum + item.bytes, 0) > totalLimit) throw new Error('参考图合计超过当前模型限制，未复制。');
@@ -361,10 +362,12 @@
       if (current(c)) {
         drawer.close();
         if (!['mask','markup'].includes(settings.native_edit_mode)) ns.showMobileRegion?.('workspace', 'settings');
+        return true;
       }
     } catch (e) { if (valid()) storageError(e); }
   }
   ns.copyRequestToDraft = task => copyTask(typeof task === 'string' ? task : task.id, typeof task === 'object' ? task : null);
+  ns.branchFromStudio = (task, parent) => copyTask(task.id, task, parent);
   const oldUpdate = ns.updatePendingUi;
   ns.hasPendingGeneration = () => Boolean(selected);
   ns.isWorkspaceEditLocked = () => !restored || restoring || Boolean(selected) || Boolean(hydrating) || Boolean(editPreparation) || Boolean(draftHydrationError);

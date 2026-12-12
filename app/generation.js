@@ -482,7 +482,7 @@
   };
 
   // Single paid submission path shared by composer and annotation editor.
-  ns.runGeneration = async (settings) => {
+  ns.runGeneration = async (settings, source = 'composer') => {
     if (settings?.model === 'gpt-image-2-official' || /^gpt-image-2\.5-/.test(settings?.model || '')) {
       ns.setStatus('旧模型仅供查看历史记录，请明确选择当前模型后再生成。', 'error');
       return;
@@ -496,6 +496,7 @@
     const draftRevision = ns.getWorkspaceDraftRevision?.();
     const draftCurrent = () => current() && draftRevision === ns.getWorkspaceDraftRevision?.();
     const id = ns.createIdempotencyKey();
+    const lineage = ns.studio?.lineage?.(settings, source);
     let sent = false;
     const save = (task) => ns.workspaceSubmit ? ns.workspaceSubmit.save(task) : ns.savePendingRequest(task, ownerEmail);
     const remove = () => ns.workspaceSubmit ? ns.workspaceSubmit.remove(id) : ns.savePendingRequest(null, ownerEmail);
@@ -538,6 +539,7 @@
       ns.workspaceSubmit?.capture();
       const task = { id, clientRequestId: id, idempotencyKey: id, ownerEmail, settings, prompt: settings.prompt, status: 'submission_unknown', active: true, requestedCount: settings.n, imageUrls: [], createdAt: new Date().toISOString() };
       await save(task);
+      if (lineage && draftCurrent()) await ns.studio.bindLineage(id, lineage);
       if (!draftCurrent()) { await remove(); return; }
       sent = true;
       const response = await ns.submitGeneration(settings, id);

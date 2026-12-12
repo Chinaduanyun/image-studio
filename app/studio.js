@@ -47,7 +47,7 @@
       };
     });
   }
-  const state={meta:null,works:[],photos:[],filtered:[],project:'*',loading:false};
+  const state={meta:null,works:[],photos:[],filtered:[],project:'*'};
   const localUrl=url=>typeof url==='string' && /^\/api\/stored-images\/[\w-]+\.(?:png|jpe?g|webp|gif|svg)$/i.test(url);
   function photos(work) {
     if (work.assetsDeleted || work.assetsDeletedAt || work.hiddenFromHistory) return [];
@@ -94,6 +94,13 @@
     const summary=$('studioSummary');summary.replaceChildren(node('span',`${state.filtered.length} 张 · 项目与收藏仅保存在此浏览器`));
     const grid=$('studioGrid');grid.replaceChildren();
     if(!state.filtered.length) grid.append(node('p','没有匹配的图片。'));
+    const byKey=new Map(state.photos.map(p=>[p.key,p])), children=new Map();
+    for(const photo of state.photos) {
+      const parent=state.meta.links[requestKey(photo.work)]?.parent;
+      if(!parent)continue;
+      if(!children.has(parent))children.set(parent,[]);
+      children.get(parent).push(photo);
+    }
     for (const photo of state.filtered) {
       const card=node('article'), link=node('a');link.href=photo.url;link.target='_blank';link.rel='noopener noreferrer';link.append(thumbnail(photo));
       const title=node('p',photo.work.prompt || '未命名作品');title.title=title.textContent;
@@ -109,9 +116,40 @@
       const star=action(tag(photo).star?'★ 已收藏':'☆ 收藏',(_,c)=>favorite(photo,c));
       star.setAttribute('aria-pressed',String(!!tag(photo).star));controls.append(star,select);
       card.append(link,title,controls);grid.append(card);
+      const parent=state.meta.links[requestKey(photo.work)]?.parent;
+      const versions=node('details',null,'studio-versions');
+      const descendants=children.get(photo.key) || [];
+      versions.append(node('summary',`候选 ${photo.index+1} · 来源参数与版本 (${descendants.length})`));
+      const s=photo.work.settings || {};
+      versions.append(node('div',[photo.work.model || s.model,s.size,s.resolution,s.quality,s.output_format,s.complexity,s.n && `${s.n} 张`,photo.work.createdAt].filter(Boolean).join(' · ')),node('div',photo.work.prompt));
+      if(parent)versions.append(byKey.has(parent)?versionButton('上一个版本',byKey.get(parent)):node('div','来源图片已不可用'));
+      for(const child of descendants)versions.append(versionButton('分支',child));
+      card.append(versions);
+      if(ns.isEditableMedia(photo.url))card.append(action('从此图继续',(_,c)=>branch(photo,c),true));
       studio.decorate?.(photo,card,link);
     }
     studio.summary?.(summary);
+  }
+  function versionButton(label,photo) {
+    const button=action(`${label} · 第 ${photo.index+1} 张 · ${(photo.work.prompt || '').slice(0,32)}`,()=>{
+      state.project='*';$('onlyStars').checked=false;$('studioSearch').value='';render();
+      const target=$('studioGrid').children[state.filtered.findIndex(p=>p.key===photo.key)];
+      if(target){target.querySelector('details').open=true;target.scrollIntoView({block:'center'});target.querySelector('summary').focus();}
+    });
+    button.prepend(thumbnail(photo));return button;
+  }
+  async function branch(photo,c) {
+    const {work,url,key}=photo;
+    const model=work.model || work.settings?.model;
+    if(model!=='gpt-image-2' && !ns.isImage26(model))throw new Error('历史模型已停用，请用选片中的编辑功能明确选择新模型。');
+    const settings={...work.settings,n:1};
+    delete settings.native_edit_mode;
+    const task={id:work.id,model,kind:'task',prompt:work.prompt,settings,referenceImageCount:1,inputFiles:[{url,fileName:url.split('/').pop()}]};
+    const ok=await ns.branchFromStudio(task,{parent:key,project:projectOf(photo)});
+    if(!current(c))return;
+    if(!ok)return notice('没有替换草稿。请检查图片是否可用、大小限制或工作区提示。');
+    desk.close();ns.activateShellView('workspace');ns.els.prompt.focus();
+    ns.setStatus('已从所选图片建立草稿。保留该参考图生成时会记录版本来源。','ok');
   }
   async function loadWorks(c) {
     const seen=new Set(), works=new Map(); let cursor='';
@@ -161,6 +199,15 @@
     if(current(c))render();
   }
   const studio=ns.studio={state,$,node,action,guard,owner,context,current,store,notice,update,render,loadWorks,photos,projectSelect,projectOf,tag,requestKey,thumbnail,favorite};
+  studio.sourceFor=url=>{
+    const photo=state.photos.find(p=>p.url===url) || (ns.state.myLogs || []).flatMap(photos).find(p=>p.url===url);
+    return photo ? {parent:photo.key,project:state.meta ? projectOf(photo) : ''} : undefined;
+  };
+  studio.lineage=(settings,source)=>source==='editor' ? ns.state.edit?.studioParent
+    : ns.state.referenceImages.find(ref=>ref.studioParent && settings.image_urls?.includes(ref.value))?.studioParent;
+  studio.bindLineage=(id,link)=>store(context(),'library',meta=>{
+    meta.links[id]={parent:link.parent,project:meta.projects.some(p=>p.id===link.project)?link.project:''};
+  });
   for(const button of document.querySelectorAll('[data-studio-open]'))button.onclick=guard(open);
   $('studioClose').onclick=()=>desk.close();
   $('projectFilter').onchange=e=>{state.project=e.target.value;render();};

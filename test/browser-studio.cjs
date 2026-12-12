@@ -57,6 +57,18 @@ async function verify(browser,width,height){
   await page.check('#onlyStars');assert.equal(await page.locator('#studioGrid article').count(),1);
   assert.equal(await page.locator('#studioGrid select').first().inputValue(),project);
   await page.uncheck('#onlyStars');await shot('projects');await fits();
+  await page.locator('#studioGrid article').first().getByText('从此图继续').click();
+  await page.waitForSelector('#studioDesk',{state:'hidden'});
+  assert.equal(await page.inputValue('#prompt'),'画面 red');
+  const parent=await page.evaluate(async()=>{
+    const ns=ImageGen,link=ns.studio.lineage(ns.getSettings(),'composer');
+    await ns.studio.bindLineage('mock-child',link);return link;
+  });
+  assert.equal(parent.project,project);assert.equal(JSON.parse(parent.parent)[0],'red');
+  works[1].clientRequestId='mock-child';await openLibrary();
+  await page.locator('.studio-versions summary').nth(1).click();
+  await page.getByText(/上一个版本/).click();
+  assert.ok(await page.locator('.studio-versions').first().evaluate(el=>el.open));
   assert.deepEqual(posts,['/api/auth/login']);assert.deepEqual(errors,[]);
   await page.close();console.log('PASS',width,height);
 }

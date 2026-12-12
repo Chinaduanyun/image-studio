@@ -339,7 +339,7 @@
           if(!ns.isEditContextCurrent(context))return;
           const item=await ns.uploadDirectInput(blob,{epoch:context.epoch,token:context.token,email:ns.state.session?.user?.email});
           if(!ns.isEditContextCurrent(context))return;
-          context.edit.imageLoading=false;ns.loadPreparedEditImage(item.value,kind,item,context.edit);
+          context.edit.imageLoading=false;ns.loadPreparedEditImage(item.value,kind,{...item,studioOriginal:url},context.edit);
         }catch(error){if(ns.isEditContextCurrent(context)){context.edit.imageLoading=false;ns.updateEditControls();ns.setEditEmptyStatus(error.message,'error');}}
       })();
     }
@@ -357,6 +357,7 @@
       const edit = ns.createEditState();
       edit.sourceUrl = url;
       edit.sourceKind = kind;
+      if (kind === 'stored') edit.studioParent = ns.studio?.sourceFor?.(staged?.studioOriginal || url);
       edit.normalizationNotice=staged?.resized?`原图${staged.originalWidth}×${staged.originalHeight}已等比缩至${staged.width}×${staged.height}`:'';
       edit.naturalWidth = image.naturalWidth || image.width;
       edit.naturalHeight = image.naturalHeight || image.height;
@@ -613,7 +614,7 @@
     ns.gotoWorkspaceView();
     ns.setStatus('正在提交标注修改任务...', 'loading');
     ns.setEditStatus('正在提交，请在「创作」页查看提交状态与结果。', 'loading');
-    await ns.runGeneration(settings);
+    await ns.runGeneration(settings, 'editor');
   };
   ns.gotoWorkspaceView = () => {
     try { window.location.hash = '#workspace'; } catch {}

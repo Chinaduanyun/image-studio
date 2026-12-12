@@ -23,6 +23,11 @@
 #studioGrid img {width:100%;aspect-ratio:4/3;display:block;object-fit:contain;background:#f5f5fa;border-radius:10px;}
 #studioGrid p {margin:10px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;}
 #studioGrid select {flex:1;}
+.studio-versions {font-size:13px;line-height:1.65;overflow-wrap:anywhere;margin:12px 0;color:#605d76;}
+.studio-versions summary {cursor:pointer;}
+#studioGrid .studio-versions button {display:flex;width:100%;align-items:center;gap:6px;text-align:left;margin-top:6px;}
+#studioGrid .studio-versions img {width:42px;flex:none;}
+#studioGrid article > button {margin:4px 6px 0 0;}
 #studioGrid [aria-pressed=true] {color:#905016;background:#fff4df;}
 #studioDesk button {white-space:normal;}
 #studioDesk select {text-overflow:ellipsis;}
